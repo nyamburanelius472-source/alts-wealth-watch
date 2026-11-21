@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+
+{% block title %}Vehicle benchmarks - ALTS Wealth Watch{% endblock %}
+
+{% block content %}
+<div class="card p-4">
+  <h2>Vehicle benchmarks</h2>
+  <p>Import the published CRSP schedule. Every row is stored with the source and effective date entered here.</p>
+
+  {% with messages = get_flashed_messages() %}
+    {% if messages %}
+      <div class="alert alert-warning">{{ messages[0] }}</div>
+    {% endif %}
+  {% endwith %}
+
+  {% if errors %}
+    <div class="alert alert-warning">
+      <strong>{{ errors|length }} row(s) were not imported:</strong>
+      <ul class="mb-0">
+        {% for e in errors[:20] %}<li>{{ e }}</li>{% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  <form method="post" enctype="multipart/form-data">
+    <div class="row g-2 mb-3">
+      <div class="col-md-5">
+        <label for="source" class="form-label fw-bold">Source</label>
+        <input type="text" maxlength="255" class="form-control" id="source" name="source"
+               placeholder="For example: KRA CRSP schedule 2026" required>
+      </div>
+      <div class="col-md-3">
+        <label for="effective_date" class="form-label fw-bold">Effective date</label>
+        <input type="date" class="form-control" id="effective_date" name="effective_date" required>
+      </div>
+      <div class="col-md-4">
+        <label for="csv_file" class="form-label fw-bold">CSV file</label>
+        <input type="file" class="form-control" id="csv_file" name="csv_file" accept=".csv" required>
+      </div>
+    </div>
+    <p class="text-muted">Columns read: Make, Model, Body Type, CRSP (KES.). Any other column in the file is ignored.</p>
+    <button type="submit" class="btn btn-primary mb-4">Import vehicles</button>
+  </form>
+
+  <hr>
+
+  <h5>Vehicle benchmarks on file</h5>
+  {% if rows %}
+    <table class="table table-sm align-middle">
+      <thead>
+        <tr>
+          <th>Make</th>
+          <th>Model</th>
+          <th>Body type</th>
+          <th>Value (KES)</th>
+          <th>Unit</th>
+          <th>Source</th>
+          <th>Effective</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in rows %}
+          <tr>
+            <td>{{ b.make }}</td>
+            <td>{{ b.model }}</td>
+            <td>{{ b.body_type or '' }}</td>
+            <td>{{ b.low_value if b.low_value == b.high_value else b.low_value ~ ' to ' ~ b.high_value }}</td>
+            <td>{{ b.unit }}</td>
+            <td>{{ b.source }}</td>
+            <td>{{ b.effective_date }}</td>
+            <td><span class="badge-status badge-none">{{ b.status|capitalize }}</span></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="text-muted">Showing the first 100 rows.</p>
+  {% else %}
+    <p>No vehicle benchmarks imported yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

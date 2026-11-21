@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block title %}Set up two-factor authentication - ALTS Wealth Watch{% endblock %}
+
+{% block content %}
+<div class="card p-4">
+  <h2>Set up two-factor authentication</h2>
+  <p>Two-factor authentication is required before you can use your account.</p>
+
+  {% with messages = get_flashed_messages() %}
+    {% if messages %}
+      <div class="alert alert-warning">{{ messages[0] }}</div>
+    {% endif %}
+  {% endwith %}
+
+  <ol>
+    <li>Install a free authenticator app: Google Authenticator, Microsoft Authenticator, Authy, FreeOTP or your password manager.</li>
+    <li>Scan the code below, or type the key into the app by hand.</li>
+    <li>Enter the six digit code the app shows.</li>
+  </ol>
+
+  <div class="mb-3">{{ qr|safe }}</div>
+
+  <p>Key for manual entry: <strong>{{ secret }}</strong></p>
+
+  <form method="post" class="mb-3">
+    <div class="mb-3">
+      <label for="code" class="form-label fw-bold">Six digit code</label>
+      <input type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"
+             class="form-control" id="code" name="code" required>
+    </div>
+    <button type="submit" class="btn btn-primary">Turn on two-factor authentication</button>
+  </form>
+
+  <a href="{{ url_for('logout') }}" class="btn btn-link">Cancel and sign out</a>
+</div>
+{% endblock %}

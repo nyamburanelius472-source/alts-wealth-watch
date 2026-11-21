@@ -3,45 +3,103 @@
 {% block title %}Review queue - ALTS Wealth Watch{% endblock %}
 
 {% block content %}
-<div class="card p-4">
-  <h2>Review queue</h2>
-  <p>Submitted declarations waiting for review, highest priority first.</p>
+<div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+  <div>
+    <h2 class="mb-1">Review queue</h2>
+    <p class="text-muted mb-0">Submitted declarations waiting for review, highest risk first</p>
+  </div>
+  <div>
+    <a href="{{ url_for('upload_officials') }}" class="btn btn-outline-secondary">Officials</a>
+    <a href="{{ url_for('vehicle_benchmarks') }}" class="btn btn-outline-secondary">Benchmarks</a>
+  </div>
+</div>
 
-  {% with messages = get_flashed_messages() %}
-    {% if messages %}
-      <div class="alert alert-warning">{{ messages[0] }}</div>
-    {% endif %}
-  {% endwith %}
+{% with messages = get_flashed_messages() %}
+  {% if messages %}
+    <div class="alert alert-warning">{{ messages[0] }}</div>
+  {% endif %}
+{% endwith %}
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg">
+    <div class="card h-100 p-3">
+      <div class="stat-label">Waiting review</div>
+      <div class="stat-value">{{ counts.get('submitted', 0) }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg">
+    <div class="card h-100 p-3">
+      <div class="stat-label">High priority</div>
+      <div class="stat-value">{{ high }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg">
+    <div class="card h-100 p-3">
+      <div class="stat-label">Moderate</div>
+      <div class="stat-value">{{ moderate }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg">
+    <div class="card h-100 p-3">
+      <div class="stat-label">Officials</div>
+      <div class="stat-value">{{ officials }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg">
+    <div class="card h-100 p-3">
+      <div class="stat-label">Approved</div>
+      <div class="stat-value">{{ counts.get('approved', 0) }}</div>
+    </div>
+  </div>
+</div>
+
+<div class="card p-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h5 class="mb-0">Submitted declarations</h5>
+    <span class="text-muted">
+      {{ counts.get('approved', 0) }} approved, {{ counts.get('rejected', 0) }} rejected,
+      {{ counts.get('escalated', 0) }} escalated so far
+    </span>
+  </div>
 
   {% if rows %}
-    <table class="table align-middle">
-      <thead>
-        <tr>
-          <th>Flag</th>
-          <th>Official</th>
-          <th>Declaration</th>
-          <th>Period</th>
-          <th>Annual income (KES)</th>
-          <th>Submitted</th>
-          <th>Action</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for d, u, flag in rows %}
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead>
           <tr>
-            <td><span class="badge-status badge-{{ flag }}">{{ flag|replace('_', ' ')|capitalize }}</span></td>
-            <td>{{ u.full_name }}</td>
-            <td>{{ d.declaration_id }}</td>
-            <td>{{ d.filing_period }}</td>
-            <td>{{ d.annual_income }}</td>
-            <td>{{ d.date_submitted }}</td>
-            <td><a href="{{ url_for('review_declaration', declaration_id=d.declaration_id) }}">Review</a></td>
+            <th>Flag</th>
+            <th>Official</th>
+            <th>Declaration</th>
+            <th>Period</th>
+            <th class="text-end">Annual income (KES)</th>
+            <th>Submitted</th>
+            <th>Waiting</th>
+            <th></th>
           </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {% for d, u, flag, waiting in rows %}
+            <tr>
+              <td><span class="badge-status badge-{{ flag }}">{{ flag|replace('_', ' ')|capitalize }}</span></td>
+              <td>
+                {{ u.full_name }}
+                <div class="stat-meta">{{ u.department or '' }}{% if u.department and u.county %} &middot; {% endif %}{{ u.county or '' }}</div>
+              </td>
+              <td>#{{ d.declaration_id }}</td>
+              <td>{{ d.filing_period }}</td>
+              <td class="text-end">{{ "{:,.2f}".format(d.annual_income or 0) }}</td>
+              <td>{{ d.date_submitted.strftime('%d %b %Y') if d.date_submitted else "Not yet" }}</td>
+              <td>{{ waiting }} day{{ '' if waiting == 1 else 's' }}</td>
+              <td class="text-end">
+                <a href="{{ url_for('review_declaration', declaration_id=d.declaration_id) }}" class="btn btn-sm btn-outline-primary">Review</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   {% else %}
-    <p>No submitted declarations waiting.</p>
+    <p class="text-muted mb-0">Nothing is waiting. Every submitted declaration has been actioned.</p>
   {% endif %}
 </div>
 {% endblock %}

@@ -3,34 +3,96 @@
 {% block title %}Dashboard - ALTS Wealth Watch{% endblock %}
 
 {% block content %}
-<div class="card p-4">
-  <h2>Welcome, {{ session["name"] }}</h2>
-  <p>You are signed in as: {{ session["role"] }}</p>
-
-  {% with messages = get_flashed_messages() %}
-    {% if messages %}
-      <div class="alert alert-warning">{{ messages[0] }}</div>
-    {% endif %}
-  {% endwith %}
-
-  <h5>My declarations</h5>
-  {% if declarations %}
-    <ul>
-      {% for d in declarations %}
-                <li>Declaration {{ d.declaration_id }} - {{ d.filing_period }} - {{ d.status }} - income KES {{ d.annual_income }}
-          {% if d.status == 'draft' %}
-            - <a href="{{ url_for('edit_declaration', declaration_id=d.declaration_id) }}">Edit draft</a>
-          {% endif %}
-        </li>
-      {% endfor %}
-    </ul>
-  {% else %}
-    <p>No declarations yet.</p>
-  {% endif %}
-
+<div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
   <div>
-    <a href="{{ url_for('new_declaration') }}" class="btn btn-primary">New declaration</a>
-    <a href="{{ url_for('logout') }}" class="btn btn-outline-secondary">Log out</a>
+    <h2 class="mb-1">Welcome, {{ session["name"] }}</h2>
+    <p class="text-muted mb-0">My declarations and financial position for filing period 2026</p>
   </div>
+  <a href="{{ url_for('new_declaration') }}" class="btn btn-primary">New declaration</a>
+</div>
+
+{% with messages = get_flashed_messages() %}
+  {% if messages %}
+    <div class="alert alert-warning">{{ messages[0] }}</div>
+  {% endif %}
+{% endwith %}
+
+<div class="row g-3 mb-3">
+  <div class="col-md-4">
+    <div class="card h-100 p-3">
+      <div class="stat-label">Declared assets</div>
+      <div class="stat-value">KES {{ "{:,.2f}".format(assets_total or 0) }}</div>
+      <div class="stat-meta">Across all my declarations</div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="card h-100 p-3">
+      <div class="stat-label">Declared liabilities</div>
+      <div class="stat-value">KES {{ "{:,.2f}".format(liabilities_total or 0) }}</div>
+      <div class="stat-meta">Loans, mortgages and other debts</div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="card h-100 p-3">
+      <div class="stat-label">Net position</div>
+      <div class="stat-value">KES {{ "{:,.2f}".format(net_total or 0) }}</div>
+      <div class="stat-meta">Assets less liabilities</div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  {% for status in ['draft', 'submitted', 'approved', 'rejected', 'escalated'] %}
+    <div class="col-6 col-lg">
+      <div class="card h-100 p-3">
+        <div class="d-flex justify-content-between align-items-center">
+          <span class="badge-status badge-{{ status }}">{{ status|capitalize }}</span>
+          <span class="stat-value">{{ counts.get(status, 0) }}</span>
+        </div>
+      </div>
+    </div>
+  {% endfor %}
+</div>
+
+<div class="card p-4">
+  <h5 class="mb-3">My declarations</h5>
+  {% if declarations %}
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Declaration</th>
+            <th>Period</th>
+            <th>Status</th>
+            <th class="text-end">Assets (KES)</th>
+            <th class="text-end">Liabilities (KES)</th>
+            <th>Submitted</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for d in declarations %}
+            <tr>
+              <td>#{{ d.declaration_id }}</td>
+              <td>{{ d.filing_period }}</td>
+              <td><span class="badge-status badge-{{ d.status }}">{{ d.status|capitalize }}</span></td>
+              <td class="text-end">{{ "{:,.2f}".format(asset_totals.get(d.declaration_id) or 0) }}</td>
+              <td class="text-end">{{ "{:,.2f}".format(liability_totals.get(d.declaration_id) or 0) }}</td>
+              <td>{{ d.date_submitted.strftime('%d %b %Y') if d.date_submitted else "Not yet" }}</td>
+              <td class="text-end">
+                {% if d.status == 'draft' %}
+                  <a href="{{ url_for('edit_declaration', declaration_id=d.declaration_id) }}" class="btn btn-sm btn-outline-secondary">Edit draft</a>
+                {% else %}
+                  <span class="text-muted">Locked</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="text-muted mb-0">No declarations yet. Use <strong>New declaration</strong> to file one.</p>
+  {% endif %}
 </div>
 {% endblock %}

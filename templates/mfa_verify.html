@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block title %}Two-factor authentication - ALTS Wealth Watch{% endblock %}
+
+{% block content %}
+<div class="card p-4">
+  <h2>Two-factor authentication</h2>
+  <p>Signed in as <strong>{{ name }}</strong>. Enter the six digit code from your authenticator app to continue.</p>
+
+  {% with messages = get_flashed_messages() %}
+    {% if messages %}
+      <div class="alert alert-warning">{{ messages[0] }}</div>
+    {% endif %}
+  {% endwith %}
+
+  <form method="post" class="mb-3">
+    <div class="mb-3">
+      <label for="code" class="form-label fw-bold">Six digit code</label>
+      <input type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"
+             class="form-control" id="code" name="code" required autofocus>
+    </div>
+    <button type="submit" class="btn btn-primary">Verify and sign in</button>
+  </form>
+
+  <a href="{{ url_for('logout') }}" class="btn btn-link">Cancel and sign out</a>
+</div>
+{% endblock %}

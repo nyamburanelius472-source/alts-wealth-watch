@@ -4,148 +4,207 @@
 
 {% block content %}
 <div class="card p-4">
-  <h2>{{ "Edit draft" if decl else "New declaration" }}</h2>
-  <p>Filing period: 2026 &nbsp;&nbsp; Status: Draft</p>
+  <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+    <div>
+      <h2 class="mb-1">{{ "Edit draft" if decl else "New declaration" }}</h2>
+      <p class="text-muted mb-0">Filing period 2026</p>
+    </div>
+    <span class="badge-status badge-none">{{ decl.status|capitalize if decl else "Draft" }}</span>
+  </div>
 
   {% with messages = get_flashed_messages() %}
     {% if messages %}
-      <div class="alert alert-warning">{{ messages[0] }}</div>
+      <div class="alert alert-warning mt-3 mb-0">{{ messages[0] }}</div>
     {% endif %}
   {% endwith %}
-  <hr>
 
-  <form method="post">
-    <div class="mb-4">
+  <form method="post" enctype="multipart/form-data" class="mt-4">
+    <div class="border rounded-3 p-3 mb-3">
+      <h5 class="mb-3">1. Income</h5>
       <label for="annual_income" class="form-label fw-bold">Annual income (KES)</label>
       <input type="number" min="0" step="0.01" class="form-control" id="annual_income" name="annual_income"
              placeholder="Total annual income for the filing period"
              value="{{ decl.annual_income if decl and decl.annual_income is not none else '' }}">
     </div>
 
-    <h5>Assets</h5>
-    <div class="row g-2 mb-2">
-      <div class="col-md-3">
-        <select class="form-select" id="asset_type" name="asset_type">
-          <option value="">Asset type</option>
-          <option value="land" {% if asset and asset.asset_type == 'land' %}selected{% endif %}>Land</option>
-          <option value="vehicle" {% if asset and asset.asset_type == 'vehicle' %}selected{% endif %}>Vehicle</option>
-          <option value="shares" {% if asset and asset.asset_type == 'shares' %}selected{% endif %}>Shares</option>
-          <option value="other" {% if asset and asset.asset_type == 'other' %}selected{% endif %}>Other</option>
-        </select>
+    <div class="border rounded-3 p-3 mb-3">
+      <h5 class="mb-3">2. Asset</h5>
+      <div class="row g-2 mb-3">
+        <div class="col-md-3">
+          <label for="asset_type" class="form-label fw-bold">Asset type</label>
+          <select class="form-select" id="asset_type" name="asset_type">
+            <option value="">Asset type</option>
+            <option value="land" {% if asset and asset.asset_type == 'land' %}selected{% endif %}>Land</option>
+            <option value="vehicle" {% if asset and asset.asset_type == 'vehicle' %}selected{% endif %}>Vehicle</option>
+            <option value="shares" {% if asset and asset.asset_type == 'shares' %}selected{% endif %}>Shares</option>
+            <option value="other" {% if asset and asset.asset_type == 'other' %}selected{% endif %}>Other</option>
+          </select>
+        </div>
+        <div class="col-md-6">
+          <label for="asset_description" class="form-label fw-bold">Description</label>
+          <textarea class="form-control" id="asset_description" name="asset_description" rows="3"
+                    placeholder="Additional details (optional)">{{ asset.description if asset else '' }}</textarea>
+        </div>
+        <div class="col-md-3">
+          <label for="asset_value" class="form-label fw-bold">Declared value (KES)</label>
+          <input type="number" min="0" step="0.01" class="form-control" id="asset_value" name="asset_value"
+                 placeholder="Declared value"
+                 value="{{ asset.self_declared_value if asset and asset.self_declared_value is not none else '' }}">
+        </div>
       </div>
-      <div class="col-md-6">
-        <textarea class="form-control" name="asset_description" rows="3" placeholder="Additional details (optional)">{{ asset.description if asset else '' }}</textarea>
+
+      <div id="fields-land" class="row g-2 d-none">
+        <div class="col-md-3">
+          <select class="form-select" name="county">
+            <option value="">County</option>
+            {% for c in counties %}
+              <option value="{{ c }}" {% if asset and asset.county == c %}selected{% endif %}>{{ c }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <input type="number" min="0" step="0.01" class="form-control" name="size_value" placeholder="Size"
+                 value="{{ asset.size_value if asset and asset.size_value is not none else '' }}">
+        </div>
+        <div class="col-md-2">
+          <select class="form-select" name="size_unit">
+            <option value="">Unit</option>
+            <option value="acres" {% if asset and asset.size_unit == 'acres' %}selected{% endif %}>Acres</option>
+            <option value="hectares" {% if asset and asset.size_unit == 'hectares' %}selected{% endif %}>Hectares</option>
+          </select>
+        </div>
+        <div class="col-md-2">
+          <select class="form-select" name="land_use">
+            <option value="">Land use</option>
+            <option value="residential" {% if asset and asset.land_use == 'residential' %}selected{% endif %}>Residential</option>
+            <option value="agricultural" {% if asset and asset.land_use == 'agricultural' %}selected{% endif %}>Agricultural</option>
+            <option value="commercial" {% if asset and asset.land_use == 'commercial' %}selected{% endif %}>Commercial</option>
+          </select>
+        </div>
+        <div class="col-md-3">
+          <input type="text" maxlength="100" class="form-control" name="title_number" placeholder="Title deed number"
+                 value="{{ asset.title_number if asset and asset.title_number else '' }}">
+        </div>
       </div>
-      <div class="col-md-3">
-        <input type="number" min="0" step="0.01" class="form-control" name="asset_value" placeholder="Declared value (KES)"
-               value="{{ asset.self_declared_value if asset and asset.self_declared_value is not none else '' }}">
+
+      <div id="fields-vehicle" class="row g-2 d-none">
+        <div class="col-md-3">
+          <input type="text" maxlength="50" class="form-control" name="make" placeholder="Make"
+                 value="{{ asset.make if asset and asset.make else '' }}">
+        </div>
+        <div class="col-md-3">
+          <input type="text" maxlength="50" class="form-control" name="model" placeholder="Model"
+                 value="{{ asset.model if asset and asset.model else '' }}">
+        </div>
+        <div class="col-md-3">
+          <input type="number" min="1950" max="2100" step="1" class="form-control" name="year_of_manufacture" placeholder="Year of manufacture"
+                 value="{{ asset.year_of_manufacture if asset and asset.year_of_manufacture else '' }}">
+        </div>
+        <div class="col-md-3">
+          <input type="text" maxlength="20" class="form-control" name="registration_number" placeholder="Registration number"
+                 value="{{ asset.registration_number if asset and asset.registration_number else '' }}">
+        </div>
+      </div>
+
+      <div id="fields-shares" class="row g-2 d-none">
+        <div class="col-md-8">
+          <input type="text" maxlength="100" class="form-control" name="company" placeholder="Company"
+                 value="{{ asset.company if asset and asset.company else '' }}">
+        </div>
+        <div class="col-md-4">
+          <input type="number" min="1" step="1" class="form-control" name="quantity" placeholder="Number of shares"
+                 value="{{ asset.quantity if asset and asset.quantity else '' }}">
+        </div>
       </div>
     </div>
 
-    <div id="fields-land" class="row g-2 mb-2 d-none">
-      <div class="col-md-3">
-        <select class="form-select" name="county">
-          <option value="">County</option>
-          {% for c in counties %}
-            <option value="{{ c }}" {% if asset and asset.county == c %}selected{% endif %}>{{ c }}</option>
+    <div class="border rounded-3 p-3 mb-3">
+      <h5 class="mb-3">3. Evidence</h5>
+      <p class="mb-2">
+        <span id="evidence-badge" class="badge-status badge-none">Not chosen</span>
+        <span id="evidence-hint" class="text-muted">Choose an asset type to see whether evidence is required.</span>
+      </p>
+      <input type="file" class="form-control" id="evidence_file" name="evidence_file" accept=".pdf,.jpg,.jpeg,.png">
+      <div class="form-text">Title deed, logbook or share certificate. PDF, JPG or PNG, up to 5 MB.</div>
+      {% if evidence_rows %}
+        <div class="mt-3 text-muted">
+          Already attached:
+          {% for e in evidence_rows %}
+            <a href="{{ url_for('view_evidence', evidence_id=e.evidence_id) }}" target="_blank">{{ e.original_name }}</a>{% if not loop.last %}, {% endif %}
           {% endfor %}
-        </select>
-      </div>
-      <div class="col-md-2">
-        <input type="number" min="0" step="0.01" class="form-control" name="size_value" placeholder="Size"
-               value="{{ asset.size_value if asset and asset.size_value is not none else '' }}">
-      </div>
-      <div class="col-md-2">
-        <select class="form-select" name="size_unit">
-          <option value="">Unit</option>
-          <option value="acres" {% if asset and asset.size_unit == 'acres' %}selected{% endif %}>Acres</option>
-          <option value="hectares" {% if asset and asset.size_unit == 'hectares' %}selected{% endif %}>Hectares</option>
-        </select>
-      </div>
-      <div class="col-md-2">
-        <select class="form-select" name="land_use">
-          <option value="">Land use</option>
-          <option value="residential" {% if asset and asset.land_use == 'residential' %}selected{% endif %}>Residential</option>
-          <option value="agricultural" {% if asset and asset.land_use == 'agricultural' %}selected{% endif %}>Agricultural</option>
-          <option value="commercial" {% if asset and asset.land_use == 'commercial' %}selected{% endif %}>Commercial</option>
-        </select>
-      </div>
-      <div class="col-md-3">
-        <input type="text" maxlength="100" class="form-control" name="title_number" placeholder="Title deed number"
-               value="{{ asset.title_number if asset and asset.title_number else '' }}">
+        </div>
+      {% endif %}
+    </div>
+
+    <div class="border rounded-3 p-3 mb-3">
+      <h5 class="mb-3">4. Liabilities</h5>
+      <div class="row g-2">
+        <div class="col-md-3">
+          <label for="liability_type" class="form-label fw-bold">Type</label>
+          <select class="form-select" id="liability_type" name="liability_type">
+            <option value="">Type</option>
+            <option value="loan" {% if liability and liability.liability_type == 'loan' %}selected{% endif %}>Loan</option>
+            <option value="mortgage" {% if liability and liability.liability_type == 'mortgage' %}selected{% endif %}>Mortgage</option>
+            <option value="other" {% if liability and liability.liability_type == 'other' %}selected{% endif %}>Other</option>
+          </select>
+        </div>
+        <div class="col-md-6">
+          <label for="liability_description" class="form-label fw-bold">Description</label>
+          <textarea class="form-control" id="liability_description" name="liability_description" rows="3"
+                    placeholder="Description">{{ liability.description if liability else '' }}</textarea>
+        </div>
+        <div class="col-md-3">
+          <label for="liability_amount" class="form-label fw-bold">Amount (KES)</label>
+          <input type="number" min="0" step="0.01" class="form-control" id="liability_amount" name="liability_amount"
+                 placeholder="Amount"
+                 value="{{ liability.amount if liability and liability.amount is not none else '' }}">
+        </div>
       </div>
     </div>
 
-    <div id="fields-vehicle" class="row g-2 mb-2 d-none">
-      <div class="col-md-3">
-        <input type="text" maxlength="50" class="form-control" name="make" placeholder="Make"
-               value="{{ asset.make if asset and asset.make else '' }}">
+    <div class="border rounded-3 p-3 mb-3">
+      <h5 class="mb-3">5. Declaration</h5>
+      <div class="form-check mb-3">
+        <input class="form-check-input" type="checkbox" id="confirm" name="confirm" required>
+        <label class="form-check-label" for="confirm">I declare that the information given is true and complete.</label>
       </div>
-      <div class="col-md-3">
-        <input type="text" maxlength="50" class="form-control" name="model" placeholder="Model"
-               value="{{ asset.model if asset and asset.model else '' }}">
-      </div>
-      <div class="col-md-3">
-        <input type="number" min="1950" max="2100" step="1" class="form-control" name="year_of_manufacture" placeholder="Year of manufacture"
-               value="{{ asset.year_of_manufacture if asset and asset.year_of_manufacture else '' }}">
-      </div>
-      <div class="col-md-3">
-        <input type="text" maxlength="20" class="form-control" name="registration_number" placeholder="Registration number"
-               value="{{ asset.registration_number if asset and asset.registration_number else '' }}">
-      </div>
+      <button type="submit" name="action" value="draft" formnovalidate class="btn btn-outline-secondary">Save draft</button>
+      <button type="submit" name="action" value="submit" class="btn btn-primary">Submit declaration</button>
     </div>
-
-    <div id="fields-shares" class="row g-2 mb-2 d-none">
-      <div class="col-md-8">
-        <input type="text" maxlength="100" class="form-control" name="company" placeholder="Company"
-               value="{{ asset.company if asset and asset.company else '' }}">
-      </div>
-      <div class="col-md-4">
-        <input type="number" min="1" step="1" class="form-control" name="quantity" placeholder="Number of shares"
-               value="{{ asset.quantity if asset and asset.quantity else '' }}">
-      </div>
-    </div>
-
-    <button type="button" class="btn btn-outline-secondary mb-4">Add another asset</button>
-
-    <h5>Liabilities</h5>
-    <div class="row g-2 mb-2">
-      <div class="col-md-3">
-        <select class="form-select" name="liability_type">
-          <option value="">Type</option>
-          <option value="loan" {% if liability and liability.liability_type == 'loan' %}selected{% endif %}>Loan</option>
-          <option value="mortgage" {% if liability and liability.liability_type == 'mortgage' %}selected{% endif %}>Mortgage</option>
-          <option value="other" {% if liability and liability.liability_type == 'other' %}selected{% endif %}>Other</option>
-        </select>
-      </div>
-      <div class="col-md-6">
-        <textarea class="form-control" name="liability_description" rows="3" placeholder="Description">{{ liability.description if liability else '' }}</textarea>
-      </div>
-      <div class="col-md-3">
-        <input type="number" min="0" step="0.01" class="form-control" name="liability_amount" placeholder="Amount (KES)"
-               value="{{ liability.amount if liability and liability.amount is not none else '' }}">
-      </div>
-    </div>
-    <button type="button" class="btn btn-outline-secondary mb-4">Add another liability</button>
-
-    <hr>
-    <button type="submit" name="action" value="draft" formnovalidate class="btn btn-outline-secondary mb-3">Save draft</button>
-
-    <div class="form-check mb-3">
-      <input class="form-check-input" type="checkbox" id="confirm" name="confirm" required>
-      <label class="form-check-label" for="confirm">I declare that the information given is true and complete.</label>
-    </div>
-    <button type="submit" name="action" value="submit" class="btn btn-primary">Submit declaration</button>
   </form>
+
+  {% if evidence_rows %}
+    <hr>
+    <h5>Attached files</h5>
+    <ul class="list-unstyled mb-0">
+      {% for e in evidence_rows %}
+        <li class="mb-2">
+          <a href="{{ url_for('view_evidence', evidence_id=e.evidence_id) }}" target="_blank">{{ e.original_name }}</a>
+          <span class="text-muted">{{ e.date_uploaded.strftime('%d %b %Y %H:%M') }}</span>
+          <form method="post" action="{{ url_for('delete_evidence', evidence_id=e.evidence_id) }}" class="d-inline">
+            <button type="submit" class="btn btn-sm btn-link">Remove</button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
 </div>
 
 <script>
   (function () {
     var select = document.getElementById("asset_type");
+    var badge = document.getElementById("evidence-badge");
+    var hint = document.getElementById("evidence-hint");
     var groups = {
       land: document.getElementById("fields-land"),
       vehicle: document.getElementById("fields-vehicle"),
       shares: document.getElementById("fields-shares")
+    };
+    var rules = {
+      land: ["Required", "badge-moderate", "A title deed is required before this declaration can be submitted."],
+      vehicle: ["Required", "badge-moderate", "A logbook is required before this declaration can be submitted."],
+      shares: ["Optional", "badge-none", "Evidence is optional for shares."],
+      other: ["Optional", "badge-none", "Evidence is optional for other assets."]
     };
     function update() {
       Object.keys(groups).forEach(function (key) {
@@ -155,6 +214,10 @@
           el.disabled = !show;
         });
       });
+      var rule = rules[select.value];
+      badge.textContent = rule ? rule[0] : "Not chosen";
+      badge.className = "badge-status " + (rule ? rule[1] : "badge-none");
+      hint.textContent = rule ? rule[2] : "Choose an asset type to see whether evidence is required.";
     }
     select.addEventListener("change", update);
     update();

@@ -20,10 +20,10 @@
   {% if asset_rows %}
     <table class="table table-sm align-middle">
       <thead>
-        <tr><th>Type</th><th>Details</th><th>Declared (KES)</th><th>Estimate, test engine (KES)</th><th>Gap</th><th>Flag</th></tr>
+        <tr><th>Type</th><th>Details</th><th>Declared (KES)</th><th>Estimate, test engine (KES)</th><th>Gap</th><th>Flag</th><th>Evidence</th></tr>
       </thead>
       <tbody>
-        {% for a, v in asset_rows %}
+        {% for a, v, docs in asset_rows %}
           <tr>
             <td>{{ a.asset_type }}</td>
             <td>
@@ -40,6 +40,13 @@
             <td>{{ v.ai_estimated_value if v else '-' }}</td>
             <td>{{ ('%+.2f'|format(v.gap_percentage)) ~ '%' if v else '-' }}</td>
             <td>{% if v %}<span class="badge-status badge-{{ v.flag_tier }}">{{ v.flag_tier|replace('_', ' ')|capitalize }}</span>{% else %}-{% endif %}</td>
+            <td>
+              {% for e in docs %}
+                <a href="{{ url_for('view_evidence', evidence_id=e.evidence_id) }}" target="_blank">{{ e.original_name }}</a>{% if not loop.last %}<br>{% endif %}
+              {% else %}
+                <span class="text-muted">None</span>
+              {% endfor %}
+            </td>
           </tr>
         {% endfor %}
       </tbody>

@@ -57,3 +57,27 @@ body {
 .badge-high_priority { background: #374151; color: #ffffff; }
 .badge-moderate { background: #dda242; color: #111827; }
 .badge-pass, .badge-none { background: #e5e7eb; color: #111827; }
+
+.badge-draft { background: #e5e7eb; color: #111827; }
+.badge-submitted { background: #4f59e9; color: #ffffff; }
+.badge-approved { background: #15803d; color: #ffffff; }
+.badge-rejected { background: #b91c1c; color: #ffffff; }
+.badge-escalated { background: #dda242; color: #111827; }
+
+.stat-value {
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.stat-label {
+  font-size: 0.75rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #6b7280;
+}
+
+.stat-meta {
+  font-size: 0.85rem;
+  color: #6b7280;
+}

@@ -46,7 +46,7 @@
   <h5>Registered officials</h5>
   <table class="table">
     <thead>
-      <tr><th>Name</th><th>Email</th><th>Department</th><th>Position</th><th>County</th><th>Status</th><th>Action</th></tr>
+      <tr><th>Name</th><th>Email</th><th>Department</th><th>Position</th><th>County</th><th>Status</th><th>Two-factor</th><th>Action</th></tr>
     </thead>
     <tbody>
       {% for o in officials %}
@@ -58,9 +58,21 @@
           <td>{{ o.county or '' }}</td>
           <td>{{ o.account_status }}</td>
           <td>
+            {% if o.mfa_enabled %}
+              <span class="badge-status badge-pass">On</span>
+            {% else %}
+              <span class="badge-status badge-none">Not set</span>
+            {% endif %}
+          </td>
+          <td>
             {% if o.account_status == 'invited' %}
-              <form method="post" action="{{ url_for('create_setup_link', user_id=o.user_id) }}">
+              <form method="post" action="{{ url_for('create_setup_link', user_id=o.user_id) }}" class="mb-1">
                 <button type="submit" class="btn btn-sm btn-outline-secondary">Send setup email</button>
+              </form>
+            {% endif %}
+            {% if o.mfa_enabled %}
+              <form method="post" action="{{ url_for('reset_mfa', user_id=o.user_id) }}">
+                <button type="submit" class="btn btn-sm btn-link">Reset two-factor</button>
               </form>
             {% endif %}
           </td>
