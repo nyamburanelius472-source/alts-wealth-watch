@@ -7,6 +7,11 @@
   <h2>Vehicle benchmarks</h2>
   <p>Import the published CRSP schedule. Every row is stored with the source and effective date entered here.</p>
 
+  <div class="mb-3">
+    <a href="{{ url_for('vehicle_benchmarks') }}" class="btn btn-sm btn-primary">Vehicles</a>
+    <a href="{{ url_for('share_benchmarks') }}" class="btn btn-sm btn-outline-secondary">Shares</a>
+  </div>
+
   {% with messages = get_flashed_messages() %}
     {% if messages %}
       <div class="alert alert-warning">{{ messages[0] }}</div>
@@ -44,39 +49,53 @@
 
   <hr>
 
-  <h5>Vehicle benchmarks on file</h5>
-  {% if rows %}
-    <table class="table table-sm align-middle">
-      <thead>
-        <tr>
-          <th>Make</th>
-          <th>Model</th>
-          <th>Body type</th>
-          <th>Value (KES)</th>
-          <th>Unit</th>
-          <th>Source</th>
-          <th>Effective</th>
-          <th>Status</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for b in rows %}
-          <tr>
-            <td>{{ b.make }}</td>
-            <td>{{ b.model }}</td>
-            <td>{{ b.body_type or '' }}</td>
-            <td>{{ b.low_value if b.low_value == b.high_value else b.low_value ~ ' to ' ~ b.high_value }}</td>
-            <td>{{ b.unit }}</td>
-            <td>{{ b.source }}</td>
-            <td>{{ b.effective_date }}</td>
-            <td><span class="badge-status badge-none">{{ b.status|capitalize }}</span></td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    <p class="text-muted">Showing the first 100 rows.</p>
-  {% else %}
-    <p>No vehicle benchmarks imported yet.</p>
-  {% endif %}
+  <h5 class="mb-3">Vehicle benchmarks on file</h5>
+  <table id="vehicle-benchmarks" class="table table-sm table-striped align-middle" style="width:100%">
+    <thead>
+      <tr>
+        <th>Make</th>
+        <th>Model</th>
+        <th>Body type</th>
+        <th>Value (KES)</th>
+        <th>Unit</th>
+        <th>Source</th>
+        <th>Effective</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+  </table>
 </div>
+{% endblock %}
+
+{% block head %}
+<link href="https://cdn.datatables.net/v/bs5/dt-3.1.6/datatables.min.css" rel="stylesheet">
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.datatables.net/v/bs5/dt-3.1.6/datatables.min.js"></script>
+<script>
+  new DataTable('#vehicle-benchmarks', {
+    serverSide: true,
+    processing: true,
+    ajax: { url: "{{ url_for('vehicle_benchmark_data') }}", dataSrc: 'data' },
+    order: [[0, 'asc'], [1, 'asc']],
+    pageLength: 25,
+    lengthMenu: [10, 25, 50, 100],
+    columns: [
+      { data: 0 },
+      { data: 1 },
+      { data: 2 },
+      { data: 3, className: 'text-end' },
+      { data: 4 },
+      { data: 5 },
+      { data: 6 },
+      { data: 7, render: function (value) {
+          var label = value === 'active' ? 'Active' : (value === 'retired' ? 'Retired' : '');
+          var cls = value === 'active' ? 'badge-pass' : 'badge-none';
+          return label ? '<span class="badge-status ' + cls + '">' + label + '</span>' : '';
+        }
+      }
+    ]
+  });
+</script>
 {% endblock %}

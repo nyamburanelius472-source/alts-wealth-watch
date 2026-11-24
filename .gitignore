@@ -4,3 +4,4 @@ __pycache__/
 .env
 officials.csv
 uploads/
+NSE_data_all_stocks_2025.csv

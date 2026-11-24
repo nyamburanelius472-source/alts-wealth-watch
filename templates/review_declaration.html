@@ -20,7 +20,7 @@
   {% if asset_rows %}
     <table class="table table-sm align-middle">
       <thead>
-        <tr><th>Type</th><th>Details</th><th>Declared (KES)</th><th>Estimate, test engine (KES)</th><th>Gap</th><th>Flag</th><th>Evidence</th></tr>
+        <tr><th>Type</th><th>Details</th><th>Declared (KES)</th><th>Benchmark (KES)</th><th>Gap</th><th>Flag</th><th>Evidence</th></tr>
       </thead>
       <tbody>
         {% for a, v, docs in asset_rows %}
@@ -37,7 +37,17 @@
               <div class="text-muted">{{ a.description }}</div>
             </td>
             <td>{{ a.self_declared_value }}</td>
-            <td>{{ v.ai_estimated_value if v else '-' }}</td>
+            <td>
+              {% if v %}
+                {{ "{:,.2f}".format(v.benchmark_low) }} to {{ "{:,.2f}".format(v.benchmark_high) }}
+                <div class="stat-meta">{{ v.benchmark_source }} &middot; {{ v.benchmark_effective_date }}</div>
+                {% if v.match_method == 'model' %}
+                  <div class="stat-meta">Model matched: {{ v.match_reason }}</div>
+                {% endif %}
+              {% else %}
+                <span class="text-muted">No benchmark</span>
+              {% endif %}
+            </td>
             <td>{{ ('%+.2f'|format(v.gap_percentage)) ~ '%' if v else '-' }}</td>
             <td>{% if v %}<span class="badge-status badge-{{ v.flag_tier }}">{{ v.flag_tier|replace('_', ' ')|capitalize }}</span>{% else %}-{% endif %}</td>
             <td>

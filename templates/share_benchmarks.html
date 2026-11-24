@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+
+{% block title %}Share benchmarks - ALTS Wealth Watch{% endblock %}
+
+{% block content %}
+<div class="card p-4">
+  <h2>Share benchmarks</h2>
+  <p>Import a published price list. Rows from the latest date in the file are stored with that date and the source you enter here.</p>
+
+  <div class="mb-3">
+    <a href="{{ url_for('vehicle_benchmarks') }}" class="btn btn-sm btn-outline-secondary">Vehicles</a>
+    <a href="{{ url_for('share_benchmarks') }}" class="btn btn-sm btn-primary">Shares</a>
+  </div>
+
+  {% with messages = get_flashed_messages() %}
+    {% if messages %}
+      <div class="alert alert-warning">{{ messages[0] }}</div>
+    {% endif %}
+  {% endwith %}
+
+  {% if errors %}
+    <div class="alert alert-warning">
+      <strong>{{ errors|length }} row(s) were not imported:</strong>
+      <ul class="mb-0">
+        {% for e in errors[:20] %}<li>{{ e }}</li>{% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  <form method="post" enctype="multipart/form-data">
+    <div class="row g-2 mb-3">
+      <div class="col-md-5">
+        <label for="source" class="form-label fw-bold">Source</label>
+        <input type="text" maxlength="255" class="form-control" id="source" name="source"
+               placeholder="For example: NSE daily price list" required>
+      </div>
+      <div class="col-md-3">
+        <label for="effective_date" class="form-label fw-bold">Effective date</label>
+        <input type="date" class="form-control" id="effective_date" name="effective_date">
+        <div class="form-text">Only used when the file has no Date column.</div>
+      </div>
+      <div class="col-md-4">
+        <label for="csv_file" class="form-label fw-bold">CSV file</label>
+        <input type="file" class="form-control" id="csv_file" name="csv_file" accept=".csv" required>
+      </div>
+    </div>
+    <p class="text-muted">Columns read: Code, Name, Day Low, Day High, Date, Volume. Index codes starting with ^ are ignored.</p>
+    <button type="submit" class="btn btn-primary mb-4">Import shares</button>
+  </form>
+
+  <hr>
+
+  <h5 class="mb-3">Share benchmarks on file</h5>
+  <table id="share-benchmarks" class="table table-sm table-striped align-middle" style="width:100%">
+    <thead>
+      <tr>
+        <th>Code</th>
+        <th>Company</th>
+        <th>Low (KES)</th>
+        <th>High (KES)</th>
+        <th>Unit</th>
+        <th>Source</th>
+        <th>Effective</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+  </table>
+</div>
+{% endblock %}
+
+{% block head %}
+<link href="https://cdn.datatables.net/v/bs5/dt-3.1.6/datatables.min.css" rel="stylesheet">
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.datatables.net/v/bs5/dt-3.1.6/datatables.min.js"></script>
+<script>
+  new DataTable('#share-benchmarks', {
+    serverSide: true,
+    processing: true,
+    ajax: { url: "{{ url_for('share_benchmark_data') }}", dataSrc: 'data' },
+    order: [[0, 'asc']],
+    pageLength: 25,
+    lengthMenu: [10, 25, 50, 100],
+    columns: [
+      { data: 0 },
+      { data: 1 },
+      { data: 2, className: 'text-end' },
+      { data: 3, className: 'text-end' },
+      { data: 4 },
+      { data: 5 },
+      { data: 6 },
+      { data: 7, render: function (value) {
+          var label = value === 'active' ? 'Active' : (value === 'retired' ? 'Retired' : '');
+          var cls = value === 'active' ? 'badge-pass' : 'badge-none';
+          return label ? '<span class="badge-status ' + cls + '">' + label + '</span>' : '';
+        }
+      }
+    ]
+  });
+</script>
+{% endblock %}
