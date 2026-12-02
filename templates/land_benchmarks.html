@@ -38,6 +38,7 @@
     <span class="stat-meta">{{ covered }} of {{ total_counties }} counties have a rate</span>
   </div>
   <form method="post" enctype="multipart/form-data" class="mb-4">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="row g-2">
       <div class="col-md-9">
         <input type="file" class="form-control" id="csv_file" name="csv_file" accept=".csv" required>
@@ -54,6 +55,7 @@
 
   <h5 class="mb-3">Or record one rate</h5>
   <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="row g-2">
       <div class="col-md-3">
         <label for="county" class="form-label fw-bold">County</label>

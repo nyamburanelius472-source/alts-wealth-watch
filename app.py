@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from flask import Flask, render_template, request, redirect, url_for, session, flash, abort, send_file, jsonify
 from flask_sqlalchemy import SQLAlchemy
+from flask_wtf import CSRFProtect
 from sqlalchemy import func, or_, cast, case, String
 from werkzeug.security import check_password_hash, generate_password_hash
 import requests
@@ -30,6 +31,9 @@ app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 if not os.environ.get("SECRET_KEY"):
     print("WARNING: SECRET_KEY is not set. A temporary key was generated, so every "
           "user will be logged out when the server restarts. Set SECRET_KEY in .env.")
+# Guards every POST route in one place, so a form that forgets its token is refused
+# rather than quietly accepted.
+csrf = CSRFProtect(app)
 MAIL_USERNAME = os.environ.get("MAIL_USERNAME")
 MAIL_PASSWORD = (os.environ.get("MAIL_PASSWORD") or "").replace(" ", "")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")

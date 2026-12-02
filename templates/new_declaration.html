@@ -38,6 +38,7 @@
   {% endif %}
 
   <form method="post" enctype="multipart/form-data" class="mt-4">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="border rounded-3 p-3 mb-3">
       <h5 class="mb-3">1. Income</h5>
       <label for="annual_income" class="form-label fw-bold">Annual income (KES)</label>
@@ -203,6 +204,7 @@
           <a href="{{ url_for('view_evidence', evidence_id=e.evidence_id) }}" target="_blank">{{ e.original_name }}</a>
           <span class="text-muted">{{ e.date_uploaded.strftime('%d %b %Y %H:%M') }}</span>
           <form method="post" action="{{ url_for('delete_evidence', evidence_id=e.evidence_id) }}" class="d-inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="btn btn-sm btn-link">Remove</button>
           </form>
         </li>

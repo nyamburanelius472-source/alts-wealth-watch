@@ -24,6 +24,7 @@
   <p>Key for manual entry: <strong>{{ secret }}</strong></p>
 
   <form method="post" class="mb-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="mb-3">
       <label for="code" class="form-label fw-bold">Six digit code</label>
       <input type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"

@@ -204,6 +204,7 @@
       <div class="panel">
         <div class="kv-label mb-2">Decision</div>
         <form method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <label for="comment" class="form-label small">
             Comment (required when returning or referring, {{ comment_min }}&ndash;{{ comment_max }} characters)
           </label>

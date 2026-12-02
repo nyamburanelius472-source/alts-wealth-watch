@@ -64,6 +64,7 @@
       <div class="panel">
         <div class="kv-label mb-2">Outcome</div>
         <form method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           {% for key, item in outcomes.items() %}
             <div class="form-check mb-2">
               <input class="form-check-input" type="radio" name="outcome" id="outcome-{{ key }}"

@@ -18,6 +18,7 @@
 
   <h5>Register one official</h5>
   <form method="post" action="{{ url_for('add_official') }}" class="row g-2 mb-4">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="col-md-6">
       <input type="text" class="form-control" name="full_name" placeholder="Full name" maxlength="150" required>
     </div>
@@ -41,6 +42,7 @@
   <h5>Register in bulk (CSV)</h5>
   <p>Upload a CSV file with the columns: full_name, email, department, position_title, county.</p>
   <form method="post" enctype="multipart/form-data" class="mb-4">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="mb-3">
       <input type="file" class="form-control" name="csv_file" accept=".csv" required>
     </div>
@@ -104,10 +106,12 @@
           var html = '';
           if (row.status === 'invited') {
             html += '<form method="post" action="' + setupUrl.replace('/0/', '/' + row.user_id + '/') + '" class="mb-1">' +
+                    '<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">' +
                     '<button type="submit" class="btn btn-sm btn-outline-secondary">Send setup email</button></form>';
           }
           if (row.mfa === 'on') {
             html += '<form method="post" action="' + resetUrl.replace('/0/', '/' + row.user_id + '/') + '">' +
+                    '<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">' +
                     '<button type="submit" class="btn btn-sm btn-link">Reset two-factor</button></form>';
           }
           return html;
