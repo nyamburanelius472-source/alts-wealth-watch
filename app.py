@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation
 from flask import Flask, render_template, request, redirect, url_for, session, flash, abort, send_file, jsonify
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf import CSRFProtect
+from flask_wtf.csrf import CSRFError
 from sqlalchemy import func, or_, cast, case, String
 from werkzeug.security import check_password_hash, generate_password_hash
 import requests
@@ -24,13 +25,26 @@ import qrcode.image.svg
 load_dotenv()
 
 app = Flask(__name__)
+# The secret key signs session cookies and CSRF tokens, so a missing key is a hard
+# stop rather than a random fallback: a silent fallback would invalidate every
+# session on restart and hide a real deployment mistake. The value is never logged.
+secret_key = os.environ.get("SECRET_KEY")
+if not secret_key:
+    raise RuntimeError(
+        "SECRET_KEY is not set. Set it in the environment, for example in .env as "
+        "SECRET_KEY=<a long random value>, before starting ALTS Wealth Watch."
+    )
+app.config["SECRET_KEY"] = secret_key
+# The database URI is environment driven too, with the local development database as
+# the default so a fresh clone runs without extra setup.
 app.config["SQLALCHEMY_DATABASE_URI"] = (os.environ.get("DATABASE_URL")
                                          or "mysql+pymysql://root:@127.0.0.1/alts_wealth_watch")
-app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
-if not os.environ.get("SECRET_KEY"):
-    print("WARNING: SECRET_KEY is not set. A temporary key was generated, so every "
-          "user will be logged out when the server restarts. Set SECRET_KEY in .env.")
+# Session cookies are unreadable to JavaScript and are not sent on cross-site form
+# posts, which is the pairing the CSRF tokens rely on.
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(minutes=30)
 # Guards every POST route in one place, so a form that forgets its token is refused
 # rather than quietly accepted.
 csrf = CSRFProtect(app)
@@ -280,10 +294,13 @@ def pending_user():
 
 
 def finish_login(user):
+    """Starts a signed-in session with a fresh idle timer."""
     session.clear()
+    session.permanent = True
     session["user_id"] = user.user_id
     session["role"] = user.role
     session["name"] = user.full_name
+    session["last_seen"] = datetime.now().timestamp()
 
 
 def totp_uri(user):
@@ -2040,10 +2057,18 @@ def review_declaration(declaration_id):
 
 @app.context_processor
 def inject_verification_count():
+    """Supplies the admin menu badge for declarations awaiting verification.
+
+    Wrapped in a guard so the error pages can still render when the database is the
+    thing that failed.
+    """
     if session.get("role") != "admin":
         return {}
-    return {"verification_pending": Declaration.query.filter_by(
-        status="under_verification").count()}
+    try:
+        pending = Declaration.query.filter_by(status="under_verification").count()
+    except Exception:
+        return {}
+    return {"verification_pending": pending}
 
 
 @app.route("/admin/verification")
@@ -2985,5 +3010,56 @@ def set_password(token):
 
 @app.route("/logout")
 def logout():
+    """Clears the session and returns the visitor to the sign-in page."""
     session.clear()
     return redirect(url_for("login"))
+
+
+@app.before_request
+def enforce_idle_timeout():
+    """Ends a signed-in session that has been idle for the configured lifetime.
+
+    The cookie alone cannot do this, because a Flask session cookie stays valid until
+    the browser drops it, so the last request time is tracked server-side instead.
+    """
+    if "user_id" not in session:
+        return None
+    now = datetime.now().timestamp()
+    last_seen = session.get("last_seen")
+    lifetime = app.config["PERMANENT_SESSION_LIFETIME"].total_seconds()
+    if last_seen is not None and now - last_seen > lifetime:
+        session.clear()
+        flash("You were signed out because the session was idle for 30 minutes.")
+        return redirect(url_for("login"))
+    session["last_seen"] = now
+    return None
+
+
+@app.errorhandler(403)
+def handle_forbidden(error):
+    """Shows the shared error page when a route refuses the current visitor."""
+    return render_template("error.html", code=403, title="Not allowed",
+                           message="You do not have access to this page."), 403
+
+
+@app.errorhandler(404)
+def handle_not_found(error):
+    """Shows the shared error page for an address that does not exist."""
+    return render_template("error.html", code=404, title="Page not found",
+                           message="The page you asked for does not exist."), 404
+
+
+@app.errorhandler(500)
+def handle_server_error(error):
+    """Shows the shared error page without exposing any internal detail."""
+    db.session.rollback()
+    return render_template("error.html", code=500, title="Something went wrong",
+                           message="The problem has been recorded. Please try again."), 500
+
+
+@app.errorhandler(CSRFError)
+def handle_csrf_error(error):
+    """Explains a refused form post instead of showing the framework message."""
+    return render_template("error.html", code=400, title="Form expired",
+                           message="That form was not accepted. Reload the page and "
+                                   "try again."), 400
