@@ -42,6 +42,7 @@
         <th>Period</th>
         <th>Referred</th>
         <th>Referring comment</th>
+        <th class="text-end">Gap</th>
         <th>Flag</th>
         <th></th>
       </tr>
@@ -90,6 +91,15 @@
             return '<span class="text-muted">Not recorded</span>';
           }
           return '<span class="stat-meta">' + value + '</span>';
+        }
+      },
+      { data: 'gap', className: 'text-end', render: function (value, type, row) {
+          if (!value) {
+            return '<span class="text-muted">–</span>';
+          }
+          var cls = row.flag === 'high_priority' ? 'text-danger' :
+            (row.flag === 'moderate' ? 'text-warning-emphasis' : '');
+          return '<span class="' + cls + '">' + value + '%</span>';
         }
       },
       { data: 'flag', render: flagBadge },

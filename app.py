@@ -1883,12 +1883,17 @@ def delete_evidence(evidence_id):
     return redirect(url_for("edit_declaration", declaration_id=decl.declaration_id))
 
 
-def declaration_flags():
+def declaration_flags(statuses=("submitted",)):
+    """Maps each declaration to its worst active flag and the gap behind it.
+
+    The review queue only cares about submitted filings, while the verification queue
+    needs referred ones, so the statuses in scope are passed in.
+    """
     rows = (db.session.query(Asset.declaration_id, Valuation.flag_tier,
                              Valuation.gap_percentage)
             .join(Valuation, Valuation.asset_id == Asset.asset_id)
             .join(Declaration, Declaration.declaration_id == Asset.declaration_id)
-            .filter(Declaration.status == "submitted")
+            .filter(Declaration.status.in_(statuses))
             .filter(Valuation.status == "active")
             .all())
     flags = {}
@@ -2083,11 +2088,12 @@ def verification_queue():
 
 @app.route("/admin/verification/data")
 def verification_queue_data():
+    """Feeds the verification table with one row per referred declaration."""
     if "user_id" not in session:
         return jsonify({"error": "sign in required"}), 401
     if session.get("role") != "admin":
         abort(403)
-    flags = declaration_flags()
+    flags = declaration_flags(("under_verification",))
     referrals = referral_details()
     referred_on = (db.session.query(func.max(ReviewLog.date_actioned))
                    .filter(ReviewLog.declaration_id == Declaration.declaration_id,
@@ -2107,6 +2113,7 @@ def verification_queue_data():
         declaration, official = row
         referral = referrals.get(declaration.declaration_id) or {}
         flag = flags.get(declaration.declaration_id) or {}
+        gap = flag.get("gap")
         return {
             "declaration_id": declaration.declaration_id,
             "official": official.full_name,
@@ -2116,6 +2123,7 @@ def verification_queue_data():
             "referred": (referral["date"].strftime("%d %b %Y")
                          if referral.get("date") else ""),
             "comment": referral.get("comment") or "",
+            "gap": f"{float(gap):+.2f}" if gap is not None else "",
             "flag": flag.get("tier", "none"),
         }
 
