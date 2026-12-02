@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block title %}Verification of declaration {{ decl.declaration_id }} - ALTS Wealth Watch{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-4">
+  <div>
+    <h2 class="mb-1">Verification of #{{ decl.declaration_id }}</h2>
+    <p class="text-muted mb-0">
+      {{ official.full_name }}
+      {% if official.department %} &middot; {{ official.department }}{% endif %}
+      {% if official.county %} &middot; {{ official.county }}{% endif %}
+    </p>
+  </div>
+  <div class="text-end">
+    <span class="badge-status badge-under_verification">Under verification</span>
+    <div class="stat-meta mt-1">Version {{ decl.current_version_no or 1 }}</div>
+  </div>
+</div>
+
+{% with messages = get_flashed_messages() %}
+  {% if messages %}
+    <div class="alert alert-warning">{{ messages[0] }}</div>
+  {% endif %}
+{% endwith %}
+
+<div class="row g-4">
+  <div class="col-lg-7">
+    <div class="panel mb-3">
+      <div class="kv-label mb-2">Why this was referred</div>
+      {% if referral.get('comment') %}
+        <p class="mb-1">{{ referral['comment'] }}</p>
+      {% else %}
+        <p class="mb-1 text-muted">No comment was recorded with the referral.</p>
+      {% endif %}
+      {% if referral.get('date') %}
+        <div class="stat-meta">Referred {{ referral['date'].strftime('%d %b %Y %H:%M') }}</div>
+      {% endif %}
+    </div>
+
+    <div class="panel">
+      <div class="kv-label mb-2">Declaration summary</div>
+      <div class="kv-grid">
+        <div>
+          <div class="kv-label">Annual income</div>
+          <div class="kv-value">KES {{ "{:,.2f}".format(decl.annual_income or 0) }}</div>
+        </div>
+        <div>
+          <div class="kv-label">Filing period</div>
+          <div class="kv-value">{{ decl.filing_period }}</div>
+        </div>
+        <div>
+          <div class="kv-label">Submitted</div>
+          <div class="kv-value">
+            {{ decl.date_submitted.strftime('%d %b %Y') if decl.date_submitted else 'not recorded' }}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-5">
+    <div class="sidebar-sticky">
+      <div class="panel">
+        <div class="kv-label mb-2">Outcome</div>
+        <form method="post">
+          {% for key, item in outcomes.items() %}
+            <div class="form-check mb-2">
+              <input class="form-check-input" type="radio" name="outcome" id="outcome-{{ key }}"
+                     value="{{ key }}"{% if loop.first %} required{% endif %}>
+              <label class="form-check-label" for="outcome-{{ key }}">{{ item['label'] }}</label>
+            </div>
+          {% endfor %}
+          <label for="note" class="form-label small mt-2">
+            Note (required, {{ note_min }}&ndash;{{ note_max }} characters)
+          </label>
+          <textarea class="form-control mb-3" id="note" name="note" rows="4"
+                    minlength="{{ note_min }}" maxlength="{{ note_max }}" required></textarea>
+          <button type="submit" class="btn btn-primary w-100">Record outcome</button>
+        </form>
+        <a href="{{ url_for('verification_queue') }}" class="btn btn-link px-0 mt-2">Back to referrals</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

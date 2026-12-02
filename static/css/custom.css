@@ -60,9 +60,9 @@ body {
 
 .badge-draft { background: #e5e7eb; color: #111827; }
 .badge-submitted { background: #4f59e9; color: #ffffff; }
-.badge-approved { background: #15803d; color: #ffffff; }
-.badge-rejected { background: #b91c1c; color: #ffffff; }
-.badge-escalated { background: #dda242; color: #111827; }
+.badge-accepted { background: #15803d; color: #ffffff; }
+.badge-returned { background: #dda242; color: #111827; }
+.badge-under_verification { background: #374151; color: #ffffff; }
 
 .stat-value {
   font-size: 1.6rem;
@@ -80,4 +80,240 @@ body {
 .stat-meta {
   font-size: 0.85rem;
   color: #6b7280;
+}
+
+.panel {
+  background-color: var(--color-card-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: 0.75rem;
+  padding: 1.25rem;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05);
+}
+
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.panel-title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  margin: 0.15rem 0 0;
+  color: var(--color-text-main);
+}
+
+.panel-accent-high_priority { border-left: 4px solid #b91c1c; }
+.panel-accent-moderate { border-left: 4px solid var(--color-accent-gold); }
+.panel-accent-pass { border-left: 4px solid #15803d; }
+.panel-accent-none { border-left: 4px solid var(--color-border-default); }
+
+.kv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1rem;
+}
+
+.kv-label {
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #6b7280;
+}
+
+.kv-value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-main);
+}
+
+.justification {
+  background: #f7f8fc;
+  border-left: 3px solid var(--color-primary-action);
+  border-radius: 0.5rem;
+  padding: 0.9rem 1rem;
+  font-size: 0.95rem;
+  line-height: 1.6;
+}
+
+.justification p {
+  margin-bottom: 0.6rem;
+}
+
+.justification p:last-child {
+  margin-bottom: 0;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  background: #eef0fb;
+  color: var(--color-primary-action);
+  border-radius: 999px;
+  padding: 0.25rem 0.75rem;
+  font-size: 0.85rem;
+  text-decoration: none;
+  margin: 0 0.35rem 0.35rem 0;
+}
+
+.chip:hover {
+  background: #e2e5f8;
+  color: var(--color-primary-hover);
+}
+
+.sidebar-sticky {
+  position: sticky;
+  top: 1rem;
+}
+
+.home-hero {
+  background: linear-gradient(180deg, #faf6ec 0%, #f5ecdb 100%);
+  border-bottom: 1px solid #ece1cd;
+  overflow: hidden;
+}
+
+.home-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 2.5rem;
+}
+
+.home-hero-copy {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 4rem 0;
+}
+
+.hero-eyebrow {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--color-primary-action);
+}
+
+.home-hero-title {
+  font-size: clamp(2.1rem, 3.4vw, 3.15rem);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--color-sidebar-bg);
+  margin: 0.65rem 0 1.1rem;
+}
+
+.home-hero-lead {
+  font-size: 1.05rem;
+  line-height: 1.65;
+  color: #4b5563;
+  max-width: 34rem;
+  margin-bottom: 1.9rem;
+}
+
+.home-hero-media {
+  align-self: stretch;
+}
+
+.home-hero-media img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@media (min-width: 1400px) {
+  .home-hero-media {
+    margin-right: calc((100vw - 1320px) / -2 - 12px);
+  }
+}
+
+.home-hero-media-empty {
+  min-height: 320px;
+  background: linear-gradient(135deg, var(--color-sidebar-bg) 0%,
+              var(--color-primary-action) 62%, var(--color-accent-gold) 100%);
+}
+
+.role-card {
+  background: var(--color-card-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: 0.9rem;
+  padding: 1.75rem;
+  height: 100%;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05);
+}
+
+.role-card h2 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--color-sidebar-bg);
+  margin-bottom: 0.6rem;
+}
+
+.role-card p {
+  color: #4b5563;
+  margin-bottom: 0;
+}
+
+.trust-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.75rem;
+  background: var(--color-card-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: 0.9rem;
+  padding: 1rem 1.25rem;
+}
+
+.trust-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.92rem;
+  color: #374151;
+}
+
+.trust-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.trust-dot-blue {
+  background: var(--color-primary-action);
+}
+
+.trust-dot-gold {
+  background: var(--color-accent-gold);
+}
+
+.home-note {
+  text-align: center;
+  font-size: 0.85rem;
+  color: #6b7280;
+  margin: 1.25rem 0 2.5rem;
+}
+
+@media (max-width: 991px) {
+  .home-hero-grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .home-hero-copy {
+    padding: 2.5rem 0 1.5rem;
+  }
+
+  .home-hero-media img {
+    max-height: 260px;
+  }
+
+  .home-hero-media-empty {
+    min-height: 200px;
+  }
 }

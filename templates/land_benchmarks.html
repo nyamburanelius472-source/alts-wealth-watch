@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+
+{% block title %}Land benchmarks - ALTS Wealth Watch{% endblock %}
+
+{% block head %}
+<link href="https://cdn.datatables.net/v/bs5/dt-3.1.6/datatables.min.css" rel="stylesheet">
+{% endblock %}
+
+{% block content %}
+<div class="card p-4">
+  <h2>Land benchmarks</h2>
+  <p>Import a rate file, or record a single rate by hand. Leave the land use blank if the rate applies
+    across the whole county.</p>
+
+  <div class="mb-3">
+    <a href="{{ url_for('vehicle_benchmarks') }}" class="btn btn-sm btn-outline-secondary">Vehicles</a>
+    <a href="{{ url_for('share_benchmarks') }}" class="btn btn-sm btn-outline-secondary">Shares</a>
+    <a href="{{ url_for('land_benchmarks') }}" class="btn btn-sm btn-primary">Land</a>
+  </div>
+
+  {% with messages = get_flashed_messages() %}
+    {% if messages %}
+      <div class="alert alert-warning">{{ messages[0] }}</div>
+    {% endif %}
+  {% endwith %}
+
+  {% if errors %}
+    <div class="alert alert-warning">
+      <strong>{{ errors|length }} row(s) were not imported:</strong>
+      <ul class="mb-0">
+        {% for e in errors[:20] %}<li>{{ e }}</li>{% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <h5 class="mb-0">Import a rate file</h5>
+    <span class="stat-meta">{{ covered }} of {{ total_counties }} counties have a rate</span>
+  </div>
+  <form method="post" enctype="multipart/form-data" class="mb-4">
+    <div class="row g-2">
+      <div class="col-md-9">
+        <input type="file" class="form-control" id="csv_file" name="csv_file" accept=".csv" required>
+        <div class="form-text">
+          Columns: county, land_use, unit, low_value, high_value, source, effective_date.
+          Land use may be blank.
+        </div>
+      </div>
+      <div class="col-md-3">
+        <button type="submit" class="btn btn-primary w-100">Import land rates</button>
+      </div>
+    </div>
+  </form>
+
+  <h5 class="mb-3">Or record one rate</h5>
+  <form method="post">
+    <div class="row g-2">
+      <div class="col-md-3">
+        <label for="county" class="form-label fw-bold">County</label>
+        <select class="form-select" id="county" name="county" required>
+          <option value="">County</option>
+          {% for county in counties %}
+            <option value="{{ county }}">{{ county }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label for="land_use" class="form-label fw-bold">Land use</label>
+        <select class="form-select" id="land_use" name="land_use">
+          <option value="">All uses (county-wide)</option>
+          {% for use in land_uses %}
+            <option value="{{ use }}">{{ use|capitalize }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label for="unit" class="form-label fw-bold">Rate unit</label>
+        <select class="form-select" id="unit" name="unit" required>
+          {% for unit in units %}
+            <option value="{{ unit }}">{{ unit|capitalize }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label for="effective_date" class="form-label fw-bold">Effective date</label>
+        <input type="date" class="form-control" id="effective_date" name="effective_date" required>
+      </div>
+
+      <div class="col-md-3">
+        <label for="low_value" class="form-label fw-bold">Rate (KES)</label>
+        <input type="number" min="0" step="0.01" class="form-control" id="low_value" name="low_value"
+               placeholder="Rate" required>
+      </div>
+      <div class="col-md-3">
+        <label for="high_value" class="form-label fw-bold">Upper rate (optional)</label>
+        <input type="number" min="0" step="0.01" class="form-control" id="high_value" name="high_value"
+               placeholder="Leave blank for a single rate">
+      </div>
+      <div class="col-md-6">
+        <label for="source" class="form-label fw-bold">Source</label>
+        <input type="text" maxlength="255" class="form-control" id="source" name="source"
+               placeholder="For example: Nairobi City County valuation roll 2025" required>
+      </div>
+
+      <div class="col-12">
+        <label for="notes" class="form-label fw-bold">Note (optional)</label>
+        <input type="text" maxlength="500" class="form-control" id="notes" name="notes"
+               placeholder="How the figure was derived, and from which document">
+      </div>
+
+      <div class="col-12">
+        <button type="submit" class="btn btn-primary">Save rate</button>
+      </div>
+    </div>
+  </form>
+
+  <hr>
+
+  <h5 class="mb-3">Land rates on file</h5>
+  <table id="land-benchmarks" class="table table-sm table-striped align-middle" style="width:100%">
+    <thead>
+      <tr>
+        <th>County</th>
+        <th>Land use</th>
+        <th>Unit</th>
+        <th class="text-end">Low (KES)</th>
+        <th class="text-end">High (KES)</th>
+        <th>Source</th>
+        <th>Effective</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+  </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.datatables.net/v/bs5/dt-3.1.6/datatables.min.js"></script>
+<script>
+  new DataTable('#land-benchmarks', {
+    serverSide: true,
+    processing: true,
+    ajax: { url: "{{ url_for('land_benchmark_data') }}", dataSrc: 'data' },
+    order: [[0, 'asc'], [1, 'asc']],
+    pageLength: 25,
+    lengthMenu: [10, 25, 50, 100],
+    columns: [
+      { data: 'county' },
+      { data: 'land_use' },
+      { data: 'unit' },
+      { data: 'low', className: 'text-end' },
+      { data: 'high', className: 'text-end' },
+      { data: 'source' },
+      { data: 'effective' },
+      { data: 'status', render: function (value) {
+          var label = value === 'active' ? 'Active' : (value === 'retired' ? 'Retired' : '');
+          var cls = value === 'active' ? 'badge-pass' : 'badge-none';
+          return label ? '<span class="badge-status ' + cls + '">' + label + '</span>' : '';
+        }
+      }
+    ]
+  });
+</script>
+{% endblock %}

@@ -5,3 +5,6 @@ __pycache__/
 officials.csv
 uploads/
 NSE_data_all_stocks_2025.csv
+land_benchmarks.csv
+.backups/
+alts.json

@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from flask import Flask, render_template, request, redirect, url_for, session, flash, abort, send_file, jsonify
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, cast, case, String
 from werkzeug.security import check_password_hash, generate_password_hash
 import requests
 import pyotp
@@ -23,9 +23,13 @@ import qrcode.image.svg
 load_dotenv()
 
 app = Flask(__name__)
-app.config["SQLALCHEMY_DATABASE_URI"] = "mysql+pymysql://root:@127.0.0.1/alts_wealth_watch"
-app.config["SECRET_KEY"] = "dev-key-change-later"
+app.config["SQLALCHEMY_DATABASE_URI"] = (os.environ.get("DATABASE_URL")
+                                         or "mysql+pymysql://root:@127.0.0.1/alts_wealth_watch")
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
+if not os.environ.get("SECRET_KEY"):
+    print("WARNING: SECRET_KEY is not set. A temporary key was generated, so every "
+          "user will be logged out when the server restarts. Set SECRET_KEY in .env.")
 MAIL_USERNAME = os.environ.get("MAIL_USERNAME")
 MAIL_PASSWORD = (os.environ.get("MAIL_PASSWORD") or "").replace(" ", "")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
@@ -104,6 +108,7 @@ class DeclarationVersion(db.Model):
     version_number = db.Column(db.Integer, nullable=False)
     date_created = db.Column(db.DateTime)
     change_notes = db.Column(db.Text)
+    snapshot = db.Column(db.Text)
 
 
 class ReviewLog(db.Model):
@@ -119,7 +124,7 @@ class ReviewLog(db.Model):
 class Valuation(db.Model):
     __tablename__ = "Valuations"
     valuation_id = db.Column(db.Integer, primary_key=True)
-    asset_id = db.Column(db.Integer, db.ForeignKey("Assets.asset_id"), unique=True, nullable=False)
+    asset_id = db.Column(db.Integer, db.ForeignKey("Assets.asset_id"), nullable=False)
     benchmark_low = db.Column(db.Numeric(14, 2))
     benchmark_high = db.Column(db.Numeric(14, 2))
     benchmark_value = db.Column(db.Numeric(14, 2))
@@ -128,8 +133,12 @@ class Valuation(db.Model):
     benchmark_reference = db.Column(db.String(100))
     match_method = db.Column(db.String(20))
     match_reason = db.Column(db.String(255))
+    justification = db.Column(db.Text)
     gap_percentage = db.Column(db.Numeric(7, 2))
     flag_tier = db.Column(db.String(20), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="active")
+    declaration_version = db.Column(db.Integer)
+    input_hash = db.Column(db.String(64))
     date_generated = db.Column(db.DateTime)
     
     
@@ -144,6 +153,8 @@ class Evidence(db.Model):
     checksum = db.Column(db.String(64), nullable=False)
     uploaded_by = db.Column(db.Integer, db.ForeignKey("Users.user_id"), nullable=False)
     date_uploaded = db.Column(db.DateTime, nullable=False)
+    removed_at = db.Column(db.DateTime)
+    removed_by = db.Column(db.Integer)
 
 
 class LandBenchmark(db.Model):
@@ -190,6 +201,17 @@ class VehicleMatchCache(db.Model):
     make = db.Column(db.String(50))
     model = db.Column(db.String(50))
     year_of_manufacture = db.Column(db.Integer)
+    matched_ids = db.Column(db.Text)
+    confidence = db.Column(db.Numeric(4, 2))
+    reason = db.Column(db.String(255))
+    date_created = db.Column(db.DateTime, nullable=False)
+
+
+class AssetMatchCache(db.Model):
+    __tablename__ = "AssetMatchCache"
+    cache_id = db.Column(db.Integer, primary_key=True)
+    kind = db.Column(db.String(20), nullable=False)
+    lookup_key = db.Column(db.String(200), unique=True, nullable=False)
     matched_ids = db.Column(db.Text)
     confidence = db.Column(db.Numeric(4, 2))
     reason = db.Column(db.String(255))
@@ -420,7 +442,23 @@ ACRES_PER_HECTARE = Decimal("2.4710538")
 LAND_UNITS = {"per acre": "acre", "acre": "acre", "acres": "acre",
               "per hectare": "hectare", "hectare": "hectare", "hectares": "hectare"}
 FLAG_ORDER = {"high_priority": 0, "moderate": 1, "pass": 2}
-DECLARATION_STATUSES = ("draft", "submitted", "approved", "rejected", "escalated")
+DECLARATION_STATUSES = ("draft", "submitted", "returned", "accepted", "under_verification")
+EDITABLE_STATUSES = ("draft", "returned")
+DECISIONS = {
+    "accept": ("accepted", "Accept as complete"),
+    "return": ("returned", "Return for correction"),
+    "refer": ("under_verification", "Refer for verification"),
+}
+COMMENT_REQUIRED_ACTIONS = ("return", "refer")
+VERIFICATION_OUTCOMES = {
+    "consistent": {"status": "verified", "action": "verify_consistent",
+                   "label": "Consistent with the declaration"},
+    "discrepancy_found": {"status": "discrepancy", "action": "verify_discrepancy",
+                          "label": "Discrepancy found"},
+}
+HIDDEN_VERIFICATION_STATUSES = ("verified", "discrepancy")
+COMMENT_MIN_LENGTH = 10
+COMMENT_MAX_LENGTH = 1000
 
 
 def size_in_unit(size, asset_unit, benchmark_unit):
@@ -546,6 +584,41 @@ def remember_vehicle_match(asset, matched, confidence, reason):
     db.session.flush()
 
 
+def match_cache_key(kind, *parts):
+    pieces = [kind] + [str(part or "").strip().lower() for part in parts]
+    return "|".join(pieces)[:200]
+
+
+def cached_match(lookup_key, allowed):
+    entry = AssetMatchCache.query.filter_by(lookup_key=lookup_key).first()
+    if entry is None:
+        return False, None
+    if not (entry.matched_ids or "").strip():
+        return True, None
+    matched = []
+    for value in entry.matched_ids.split(","):
+        try:
+            benchmark_id = int(value)
+        except (TypeError, ValueError):
+            continue
+        if benchmark_id in allowed and allowed[benchmark_id] not in matched:
+            matched.append(allowed[benchmark_id])
+    if not matched:
+        return False, None
+    return True, (matched, float(entry.confidence or 0), entry.reason or "cached match")
+
+
+def remember_match(lookup_key, kind, matched, confidence, reason):
+    entry = AssetMatchCache.query.filter_by(lookup_key=lookup_key).first()
+    if entry is None:
+        entry = AssetMatchCache(lookup_key=lookup_key, kind=kind, date_created=datetime.now())
+        db.session.add(entry)
+    entry.matched_ids = ",".join(str(row.benchmark_id) for row in (matched or []))
+    entry.confidence = Decimal(str(confidence or 0)).quantize(Decimal("0.01"))
+    entry.reason = (reason or "")[:255]
+    db.session.flush()
+
+
 def model_vehicle_match(asset):
     if not GROQ_API_KEY or not asset.make or not asset.model:
         return None
@@ -582,29 +655,14 @@ def model_vehicle_match(asset):
         '{"benchmark_ids": [<integers>], "confidence": <0 to 1>, "reason": "<short>"}.'
     )
     data = groq_json(system_prompt, user_prompt)
-    if not isinstance(data, dict):
+    chosen = model_choice(data, sent)
+    if chosen is None:
+        raw = data if isinstance(data, dict) else {}
+        note = " ".join(str(raw.get("reason") or "").split())[:200]
+        remember_vehicle_match(asset, [], raw.get("confidence", 0),
+                               note or "no candidate line is the same model")
         return None
-    reason = " ".join(str(data.get("reason") or "").split())[:200]
-    try:
-        confidence = float(data.get("confidence", 0))
-    except (TypeError, ValueError):
-        confidence = 0
-    raw_ids = data.get("benchmark_ids")
-    if raw_ids is None:
-        raw_ids = data.get("benchmark_id")
-    if not isinstance(raw_ids, list):
-        raw_ids = [raw_ids]
-    matched = []
-    for value in raw_ids:
-        try:
-            key = int(value)
-        except (TypeError, ValueError):
-            continue
-        if key in sent and sent[key] not in matched:
-            matched.append(sent[key])
-    if not matched or confidence < GROQ_MIN_CONFIDENCE:
-        remember_vehicle_match(asset, [], confidence, reason or "no candidate line is the same model")
-        return None
+    matched, confidence, reason = chosen
     remember_vehicle_match(asset, matched, confidence, reason)
     return matched, confidence, reason
 
@@ -638,7 +696,116 @@ def vehicle_estimate(asset, allow_model=False):
     return summary
 
 
-def shares_estimate(asset):
+def model_choice(data, sent):
+    if not isinstance(data, dict):
+        return None
+    reason = " ".join(str(data.get("reason") or "").split())[:200]
+    try:
+        confidence = float(data.get("confidence", 0))
+    except (TypeError, ValueError):
+        confidence = 0
+    raw_ids = data.get("benchmark_ids")
+    if raw_ids is None:
+        raw_ids = data.get("benchmark_id")
+    if not isinstance(raw_ids, list):
+        raw_ids = [raw_ids]
+    matched = []
+    for value in raw_ids:
+        try:
+            key = int(value)
+        except (TypeError, ValueError):
+            continue
+        if key in sent and sent[key] not in matched:
+            matched.append(sent[key])
+    if not matched or confidence < GROQ_MIN_CONFIDENCE:
+        return None
+    return matched, confidence, reason
+
+
+def model_share_match(asset):
+    if not GROQ_API_KEY or not asset.company:
+        return None
+    rows = SharesBenchmark.query.filter_by(status="active").all()
+    if not rows:
+        return None
+    lookup_key = match_cache_key("shares", asset.company, len(rows))
+    allowed = {row.benchmark_id: row for row in rows}
+    found, cached = cached_match(lookup_key, allowed)
+    if found:
+        return cached
+    wanted = set(model_tokens(asset.company))
+    ranked = sorted(rows, key=lambda row: (-len(wanted & set(model_tokens(row.company))),
+                                           row.benchmark_id))
+    offered = ranked[:60]
+    sent = {row.benchmark_id: row for row in offered}
+    candidates = "\n".join(
+        f"{row.benchmark_id}: {row.code or '-'} {row.company} "
+        f"(KES {row.low_value:,.2f} to {row.high_value:,.2f} per share)" for row in offered)
+    system_prompt = (
+        "You match a declared shareholding to lines of a published price list. "
+        "Reply with JSON only. Never invent an id and never state a price."
+    )
+    user_prompt = (
+        f"Declared holding: {asset.company}, {asset.quantity} shares.\n"
+        f"Candidate price list lines:\n{candidates}\n\n"
+        "Choose the line for the same listed company. If no line is that company, return an "
+        "empty list. "
+        'Reply as {"benchmark_ids": [<integers>], "confidence": <0 to 1>, "reason": "<short>"}.'
+    )
+    data = groq_json(system_prompt, user_prompt)
+    chosen = model_choice(data, sent)
+    if chosen is None:
+        raw = data if isinstance(data, dict) else {}
+        note = " ".join(str(raw.get("reason") or "").split())[:200]
+        remember_match(lookup_key, "shares", [], raw.get("confidence", 0),
+                       note or "no price line is that company")
+        return None
+    matched, confidence, reason = chosen
+    remember_match(lookup_key, "shares", matched, confidence, reason)
+    return matched, confidence, reason
+
+
+def model_land_match(asset, rows):
+    if not GROQ_API_KEY or not rows:
+        return None
+    lookup_key = match_cache_key("land", asset.county, asset.land_use,
+                                 asset.size_unit, len(rows))
+    allowed = {row.benchmark_id: row for row in rows}
+    found, cached = cached_match(lookup_key, allowed)
+    if found:
+        return cached
+    offered = rows[:60]
+    sent = {row.benchmark_id: row for row in offered}
+    candidates = "\n".join(
+        f"{row.benchmark_id}: {row.county} / {row.land_use or 'all uses'} / {row.unit} / "
+        f"KES {row.low_value:,.2f} to {row.high_value:,.2f}" for row in offered)
+    system_prompt = (
+        "You match a declared piece of land to lines of an official land rate schedule. "
+        "Reply with JSON only. Never invent an id and never state a rate."
+    )
+    user_prompt = (
+        f"Declared land: county {asset.county}, land use {asset.land_use or 'not stated'}, "
+        f"size {asset.size_value} {asset.size_unit}.\n"
+        f"Candidate schedule lines:\n{candidates}\n\n"
+        "Choose the lines for the same county and the same land use. A line marked 'all uses' is "
+        "acceptable when no use specific line exists. Never substitute a different land use. "
+        "Return an empty list if nothing applies. "
+        'Reply as {"benchmark_ids": [<integers>], "confidence": <0 to 1>, "reason": "<short>"}.'
+    )
+    data = groq_json(system_prompt, user_prompt)
+    chosen = model_choice(data, sent)
+    if chosen is None:
+        raw = data if isinstance(data, dict) else {}
+        note = " ".join(str(raw.get("reason") or "").split())[:200]
+        remember_match(lookup_key, "land", [], raw.get("confidence", 0),
+                       note or "no schedule line fits this land use")
+        return None
+    matched, confidence, reason = chosen
+    remember_match(lookup_key, "land", matched, confidence, reason)
+    return matched, confidence, reason
+
+
+def shares_estimate(asset, allow_model=False):
     if not asset.company or not asset.quantity:
         return None
     key = asset.company.strip().lower()
@@ -656,23 +823,56 @@ def shares_estimate(asset):
     if summary:
         summary["match_method"] = "tokens"
         summary["match_reason"] = f"held {asset.quantity} share(s) against {len(rows)} active price line(s)"
+        return summary
+    if not allow_model:
+        return None
+    match = model_share_match(asset)
+    if match is None:
+        return None
+    matched, confidence, reason = match
+    summary = benchmark_summary(matched, "share", lambda row: Decimal(asset.quantity))
+    if summary:
+        summary["match_method"] = "model"
+        summary["match_reason"] = f"{reason} (confidence {confidence:.2f})"
     return summary
 
 
-def land_estimate(asset):
-    if not (asset.county and asset.land_use and asset.size_value and asset.size_unit):
+def land_estimate(asset, allow_model=False):
+    if not (asset.county and asset.size_value and asset.size_unit):
         return None
     rows = (LandBenchmark.query
             .filter(LandBenchmark.status == "active")
             .filter(func.lower(LandBenchmark.county) == asset.county.strip().lower())
-            .filter(func.lower(LandBenchmark.land_use) == asset.land_use.strip().lower())
             .all())
+    used = (asset.land_use or "").strip().lower()
+    exact = [row for row in rows if (row.land_use or "").strip().lower() == used]
+    if exact:
+        chosen = exact
+        label = asset.land_use or "county-wide"
+    else:
+        chosen = [row for row in rows if not (row.land_use or "").strip()]
+        label = "county-wide"
     summary = benchmark_summary(
-        rows, "land",
+        chosen, "land",
         lambda row: size_in_unit(asset.size_value, asset.size_unit, row.unit))
     if summary:
         summary["match_method"] = "tokens"
-        summary["match_reason"] = f"{asset.size_value} {asset.size_unit} at the {asset.land_use} rate"
+        summary["match_reason"] = f"{asset.size_value} {asset.size_unit} at the {label} rate"
+        return summary
+    if not allow_model:
+        return None
+    usable = [row for row in rows
+              if size_in_unit(asset.size_value, asset.size_unit, row.unit) is not None]
+    match = model_land_match(asset, usable)
+    if match is None:
+        return None
+    matched, confidence, reason = match
+    summary = benchmark_summary(
+        matched, "land",
+        lambda row: size_in_unit(asset.size_value, asset.size_unit, row.unit))
+    if summary:
+        summary["match_method"] = "model"
+        summary["match_reason"] = f"{reason} (confidence {confidence:.2f})"
     return summary
 
 
@@ -680,9 +880,9 @@ def benchmark_estimate(asset, allow_model=False):
     if asset.asset_type == "vehicle":
         return vehicle_estimate(asset, allow_model)
     if asset.asset_type == "shares":
-        return shares_estimate(asset)
+        return shares_estimate(asset, allow_model)
     if asset.asset_type == "land":
-        return land_estimate(asset)
+        return land_estimate(asset, allow_model)
     return None
 
 
@@ -693,7 +893,9 @@ def gap_for_benchmark(declared, low, high):
         reference = high
     else:
         return Decimal("0.00")
-    return ((reference - declared) / declared * 100).quantize(Decimal("0.01"))
+    if not reference:
+        return Decimal("0.00")
+    return ((declared - reference) / reference * 100).quantize(Decimal("0.01"))
 
 
 def flag_for_gap(gap):
@@ -705,17 +907,273 @@ def flag_for_gap(gap):
     return "pass"
 
 
+def justification_numbers(text):
+    return {part.replace(",", "") for part in re.findall(r"\d[\d,]*(?:\.\d+)?", text or "")}
+
+
+def justification_safe(text, facts):
+    return justification_numbers(text) <= justification_numbers(facts)
+
+
+def reference_phrase(reference):
+    text = (reference or "").strip()
+    if not text:
+        return "the price list"
+    for old, new in (
+        ("vehicle benchmark rows", "comparable models"),
+        ("vehicle benchmark row", "comparable model"),
+        ("share benchmark rows", "listed prices"),
+        ("share benchmark row", "listed price"),
+        ("land benchmark rows", "land rates"),
+        ("land benchmark row", "land rate"),
+    ):
+        text = text.replace(old, new)
+    return text
+
+
+def selection_note(estimate):
+    if estimate.get("match_method") == "model":
+        return "picked by the AI assistant after reading the price list"
+    return "matched from the asset details on the price list"
+
+
+def price_range_text(low, high):
+    if low == high:
+        return f"KES {low:,.2f}"
+    return f"KES {low:,.2f} to KES {high:,.2f}"
+
+
+def model_justification(asset, estimate, declared, gap):
+    if not GROQ_API_KEY:
+        return None
+    if gap > 0:
+        difference = f"the declared amount is {abs(gap):,.2f}% above the price list"
+    elif gap < 0:
+        difference = f"the declared amount is {abs(gap):,.2f}% below the price list"
+    else:
+        difference = "the declared amount matches the price list figure"
+    facts = (
+        f"Asset: {asset_title(asset)} ({asset.asset_type}).\n"
+        f"Amount the official declared: KES {declared:,.2f}.\n"
+        f"Official price list figure: {price_range_text(estimate['low'], estimate['high'])}.\n"
+        f"Difference: {difference}.\n"
+        f"Price list: {estimate['source']}, dated {estimate['effective_date']:%d %B %Y}, "
+        f"based on {reference_phrase(estimate['reference'])}.\n"
+        f"Outcome: {flag_for_gap(gap).replace('_', ' ')}.\n"
+        "Commission rule: a difference over 25% is worth checking, over 60% is a high priority.\n"
+        f"How the price list line was picked: {selection_note(estimate)}."
+    )
+    system_prompt = (
+        "You explain an asset valuation to a non-technical administrator at an anti-corruption "
+        "commission. Write three or four short sentences in plain everyday English, as if briefing "
+        "a colleague. Use only the figures given, copied exactly, and never calculate or add a "
+        "number. Do not use the words benchmark, token, provenance, threshold, row or percentage "
+        "point. Start with what was declared, then say what the official price list shows, then say "
+        "what it means for the reviewer. No lists. "
+        'Answer in JSON as {"explanation": "<text>"}.'
+    )
+    data = groq_json(system_prompt, facts)
+    if not isinstance(data, dict):
+        return None
+    text = " ".join(str(data.get("explanation") or "").split())
+    if not 40 <= len(text) <= 900:
+        return None
+    if not justification_safe(text, facts):
+        return None
+    return text
+
+
+def asset_title(asset):
+    if asset.asset_type == "vehicle":
+        make = (asset.make or "").strip()
+        model = (asset.model or "").strip()
+        if make and model and not model.lower().startswith(make.lower()):
+            return f"{make} {model}"
+        return model or make or "Vehicle"
+    if asset.asset_type == "land":
+        parts = [part for part in (asset.county, asset.land_use) if part]
+        return " ".join(parts) + " land" if parts else "Land"
+    if asset.asset_type == "shares":
+        return asset.company or "Shares"
+    return "Other asset"
+
+
+def asset_summary(asset):
+    if asset.asset_type == "land":
+        parts = [
+            f"{asset.size_value} {asset.size_unit}" if asset.size_value else None,
+            f"title {asset.title_number}" if asset.title_number else None,
+            asset.description or None,
+        ]
+    elif asset.asset_type == "vehicle":
+        parts = [
+            f"made {asset.year_of_manufacture}" if asset.year_of_manufacture else None,
+            f"registered {asset.registration_number}" if asset.registration_number else None,
+            asset.description or None,
+        ]
+    elif asset.asset_type == "shares":
+        parts = [
+            f"{asset.quantity} shares" if asset.quantity else None,
+            asset.description or None,
+        ]
+    else:
+        parts = [asset.description or None]
+    return " · ".join(part for part in parts if part)
+
+
+def valuation_justification(asset, estimate, declared, gap):
+    lines = [f"The official declared {asset_title(asset)} at KES {declared:,.2f}."]
+    if asset.asset_type == "shares" and asset.quantity:
+        lines.append(
+            f"That covers {asset.quantity} shares. The official price list puts them at "
+            f"{price_range_text(estimate['low'], estimate['high'])} in total."
+        )
+    elif asset.asset_type == "land" and asset.size_value:
+        lines.append(
+            f"That covers {asset.size_value} {asset.size_unit} of {asset.land_use} land. The official "
+            f"price list puts it at {price_range_text(estimate['low'], estimate['high'])}."
+        )
+    else:
+        lines.append(
+            f"The official price list puts it at {price_range_text(estimate['low'], estimate['high'])}."
+        )
+    lines.append(
+        f"The figure comes from {estimate['source']}, dated {estimate['effective_date']:%d %B %Y}, "
+        f"and is based on {reference_phrase(estimate['reference'])}."
+    )
+    magnitude = abs(gap)
+    if magnitude == 0:
+        lines.append("The declared amount sits inside that range, so nothing unusual stands out.")
+    elif gap > 0:
+        if magnitude > 60:
+            lines.append(
+                f"The declared amount is {magnitude:,.2f}% above the price list. "
+                "That is beyond the 60% mark, so it needs a closer look."
+            )
+        elif magnitude >= 25:
+            lines.append(
+                f"The declared amount is {magnitude:,.2f}% above the price list. "
+                "That is beyond the 25% mark, so it is worth checking."
+            )
+        else:
+            lines.append(
+                f"The declared amount is {magnitude:,.2f}% above the price list, "
+                "which is within the normal range."
+            )
+    else:
+        if magnitude > 60:
+            lines.append(
+                f"The declared amount is {magnitude:,.2f}% below the price list. "
+                "That is beyond the 60% mark, so it needs a closer look."
+            )
+        elif magnitude >= 25:
+            lines.append(
+                f"The declared amount is {magnitude:,.2f}% below the price list. "
+                "That is beyond the 25% mark, so it is worth checking."
+            )
+        else:
+            lines.append(
+                f"The declared amount is {magnitude:,.2f}% below the price list, "
+                "which is within the normal range."
+            )
+    if estimate.get("match_method") == "model":
+        lines.append(
+            "The AI assistant only picked which line of the price list applies; the price itself comes from the list."
+        )
+    return lines
+
+
+def justification_lines(asset, valuation):
+    if valuation is None:
+        if asset.asset_type == "land" and asset.county:
+            use = f" {asset.land_use}" if asset.land_use else ""
+            return [
+                f"No land rate is on file for {asset.county}{use}, so no comparison could be made. "
+                "Record a rate for that county before deciding."
+            ]
+        return [
+            "No benchmark line on file matches this asset, so no comparison could be made. "
+            "Record a benchmark for it before deciding."
+        ]
+    if valuation.justification:
+        return [line for line in valuation.justification.split("\n") if line.strip()]
+    estimate = {
+        "low": valuation.benchmark_low,
+        "high": valuation.benchmark_high,
+        "source": valuation.benchmark_source,
+        "effective_date": valuation.benchmark_effective_date,
+        "reference": valuation.benchmark_reference, "match_method": valuation.match_method,
+        "match_reason": valuation.match_reason,
+    }
+    if valuation.benchmark_effective_date is None or valuation.benchmark_source is None:
+        return ["This asset was valued before sources were recorded; revalue it to capture the reference."]
+    return valuation_justification(asset, estimate, asset.self_declared_value, valuation.gap_percentage)
+
+
+def canonical_value(value):
+    if value is None:
+        return ""
+    if isinstance(value, Decimal):
+        return str(value.normalize())
+    return str(value)
+
+
+def valuation_inputs(asset):
+    return {
+        "asset_type": canonical_value(asset.asset_type),
+        "self_declared_value": canonical_value(asset.self_declared_value),
+        "make": canonical_value(asset.make),
+        "model": canonical_value(asset.model),
+        "year_of_manufacture": canonical_value(asset.year_of_manufacture),
+        "county": canonical_value(asset.county),
+        "size_value": canonical_value(asset.size_value),
+        "size_unit": canonical_value(asset.size_unit),
+        "land_use": canonical_value(asset.land_use),
+        "company": canonical_value(asset.company),
+        "quantity": canonical_value(asset.quantity),
+    }
+
+
+def valuation_input_hash(asset):
+    payload = json.dumps(valuation_inputs(asset), sort_keys=True).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def active_valuation(asset_id):
+    return (Valuation.query.filter_by(asset_id=asset_id, status="active")
+            .order_by(Valuation.valuation_id.desc()).first())
+
+
 def ensure_valuations(declaration_id, allow_model=False):
+    declaration = db.session.get(Declaration, declaration_id)
+    version = declaration.current_version_no if declaration else None
     assets = Asset.query.filter_by(declaration_id=declaration_id).all()
     for asset in assets:
         if asset.self_declared_value is None or asset.self_declared_value <= 0:
             continue
-        if Valuation.query.filter_by(asset_id=asset.asset_id).first():
+        current_hash = valuation_input_hash(asset)
+        current = active_valuation(asset.asset_id)
+        if current is not None and current.input_hash == current_hash:
+            if current.declaration_version is None:
+                current.declaration_version = version
             continue
+        if current is not None and not current.input_hash:
+            current.input_hash = current_hash
+            if current.declaration_version is None:
+                current.declaration_version = version
+            continue
+        if current is not None:
+            current.status = "superseded"
+            db.session.flush()
         estimate = benchmark_estimate(asset, allow_model)
         if estimate is None:
             continue
         gap = gap_for_benchmark(asset.self_declared_value, estimate["low"], estimate["high"])
+        text = None
+        if allow_model:
+            text = model_justification(asset, estimate, asset.self_declared_value, gap)
+        if text is None:
+            text = "\n".join(valuation_justification(asset, estimate, asset.self_declared_value, gap))
         db.session.add(Valuation(
             asset_id=asset.asset_id,
             benchmark_low=estimate["low"],
@@ -726,8 +1184,12 @@ def ensure_valuations(declaration_id, allow_model=False):
             benchmark_reference=estimate["reference"],
             match_method=estimate.get("match_method"),
             match_reason=estimate.get("match_reason"),
+            justification=text,
             gap_percentage=gap,
             flag_tier=flag_for_gap(gap),
+            status="active",
+            declaration_version=version,
+            input_hash=current_hash,
             date_generated=datetime.now(),
         ))
 
@@ -772,6 +1234,157 @@ def save_liability(declaration_id):
         setattr(liability, name, value)
 
 
+def declaration_snapshot(declaration_id):
+    declaration = db.session.get(Declaration, declaration_id)
+    if declaration is None:
+        return None
+    assets = Asset.query.filter_by(declaration_id=declaration_id).order_by(Asset.asset_id).all()
+    liabilities = (Liability.query.filter_by(declaration_id=declaration_id)
+                   .order_by(Liability.liability_id).all())
+    asset_ids = [asset.asset_id for asset in assets]
+    evidence = []
+    if asset_ids:
+        evidence = (Evidence.query.filter(Evidence.asset_id.in_(asset_ids))
+                    .order_by(Evidence.evidence_id).all())
+    return {
+        "declaration": {
+            "declaration_id": declaration.declaration_id,
+            "filing_period": declaration.filing_period,
+            "annual_income": str(declaration.annual_income or ""),
+            "status": declaration.status,
+            "date_submitted": declaration.date_submitted.isoformat() if declaration.date_submitted else None,
+        },
+        "assets": [{
+            "asset_type": asset.asset_type,
+            "description": asset.description,
+            "self_declared_value": str(asset.self_declared_value or ""),
+            "county": asset.county,
+            "size_value": str(asset.size_value or ""),
+            "size_unit": asset.size_unit,
+            "land_use": asset.land_use,
+            "title_number": asset.title_number,
+            "make": asset.make,
+            "model": asset.model,
+            "year_of_manufacture": asset.year_of_manufacture,
+            "registration_number": asset.registration_number,
+            "company": asset.company,
+            "quantity": asset.quantity,
+        } for asset in assets],
+        "liabilities": [{
+            "liability_type": liability.liability_type,
+            "description": liability.description,
+            "amount": str(liability.amount or ""),
+        } for liability in liabilities],
+        "evidence": [{
+            "evidence_id": item.evidence_id,
+            "asset_id": item.asset_id,
+            "original_name": item.original_name,
+            "checksum": item.checksum,
+            "removed_at": item.removed_at.isoformat() if item.removed_at else None,
+            "date_uploaded": item.date_uploaded.isoformat() if item.date_uploaded else None,
+        } for item in evidence],
+    }
+
+
+def version_history(declaration_id):
+    rows = (DeclarationVersion.query.filter_by(declaration_id=declaration_id)
+            .order_by(DeclarationVersion.version_number.desc()).all())
+    history = []
+    for row in rows:
+        try:
+            data = json.loads(row.snapshot or "{}")
+        except (TypeError, ValueError):
+            data = {}
+        evidence = []
+        for item in data.get("evidence") or []:
+            if not isinstance(item, dict):
+                continue
+            evidence.append({
+                "evidence_id": item.get("evidence_id"),
+                "original_name": item.get("original_name") or "evidence",
+                "removed": bool(item.get("removed_at")),
+            })
+        history.append({
+            "version_number": row.version_number,
+            "date_created": row.date_created,
+            "change_notes": row.change_notes,
+            "evidence": evidence,
+        })
+    return history
+
+
+def record_version(decl, notes=None):
+    latest = (DeclarationVersion.query.filter_by(declaration_id=decl.declaration_id)
+              .order_by(DeclarationVersion.version_number.desc()).first())
+    number = (latest.version_number if latest else 0) + 1
+    if notes is None:
+        notes = "Initial submission" if number == 1 else f"Resubmission (version {number})"
+    db.session.add(DeclarationVersion(
+        declaration_id=decl.declaration_id,
+        version_number=number,
+        date_created=datetime.now(),
+        change_notes=notes,
+        snapshot=json.dumps(declaration_snapshot(decl.declaration_id)),
+    ))
+    decl.current_version_no = number
+    db.session.commit()
+
+
+def latest_review(declaration_id, action=None):
+    query = ReviewLog.query.filter_by(declaration_id=declaration_id)
+    if action is not None:
+        query = query.filter_by(action=action)
+    return query.order_by(ReviewLog.date_actioned.desc(), ReviewLog.log_id.desc()).first()
+
+
+def returned_declarations(user_id):
+    rows = (ReviewLog.query
+            .join(Declaration, ReviewLog.declaration_id == Declaration.declaration_id)
+            .filter(Declaration.user_id == user_id)
+            .filter(Declaration.status == "returned")
+            .filter(ReviewLog.action == "return")
+            .order_by(ReviewLog.date_actioned.desc(), ReviewLog.log_id.desc())
+            .all())
+    notes = {}
+    for row in rows:
+        if row.declaration_id not in notes:
+            notes[row.declaration_id] = row.comment or ""
+    return notes
+
+
+def referral_details():
+    rows = (ReviewLog.query.filter_by(action="refer")
+            .order_by(ReviewLog.date_actioned.desc(), ReviewLog.log_id.desc()).all())
+    details = {}
+    for row in rows:
+        if row.declaration_id not in details:
+            details[row.declaration_id] = {"date": row.date_actioned,
+                                           "comment": row.comment or ""}
+    return details
+
+
+def official_status(status):
+    if status in HIDDEN_VERIFICATION_STATUSES:
+        return "under_verification"
+    return status
+
+
+def decision_email(decl, official, action, status, comment):
+    labels = {"accept": "accepted as complete",
+              "return": "returned for correction",
+              "refer": "referred for verification"}
+    lines = [f"Dear {official.full_name},", "",
+             f"Your declaration #{decl.declaration_id} for the {decl.filing_period} filing "
+             f"period has been {labels.get(action, status)}."]
+    if action == "accept":
+        lines.append("This does not verify the accuracy of the declaration.")
+    if action in COMMENT_REQUIRED_ACTIONS and comment:
+        lines += ["", "Reviewer comment:", comment]
+    lines += ["", "ALTS Wealth Watch"]
+    return send_email(official.email, f"Your declaration has been {labels.get(action, status)}",
+                      "\n".join(lines))
+
+
 def save_declaration(status, decl=None):
     if decl is None:
         decl = Declaration(user_id=session["user_id"], filing_period="2026", status=status)
@@ -785,16 +1398,6 @@ def save_declaration(status, decl=None):
     db.session.flush()
     save_asset(decl.declaration_id)
     save_liability(decl.declaration_id)
-
-    if status == "submitted":
-        db.session.add(DeclarationVersion(
-            declaration_id=decl.declaration_id,
-            version_number=1,
-            date_created=datetime.now(),
-            change_notes="Initial submission",
-        ))
-        ensure_valuations(decl.declaration_id, allow_model=True)
-
     db.session.commit()
     return decl
 
@@ -809,8 +1412,11 @@ def declaration_form(decl):
             return redirect(request.url)
 
         if action == "draft":
-            decl = save_declaration("draft", decl)
-            attach_evidence(decl)
+            keep = "returned" if decl and decl.status == "returned" else "draft"
+            decl = save_declaration(keep, decl)
+            attach_error = attach_evidence(decl)
+            if attach_error:
+                flash(attach_error)
             flash("Draft saved.")
             return redirect(url_for("dashboard"))
 
@@ -826,30 +1432,38 @@ def declaration_form(decl):
                 flash(error)
                 return redirect(request.url)
             decl = save_declaration("submitted", decl)
-            attach_evidence(decl)
+            attach_error = attach_evidence(decl)
+            if attach_error:
+                flash(attach_error)
+            record_version(decl)
+            ensure_valuations(decl.declaration_id, allow_model=True)
+            db.session.commit()
             flash("Declaration submitted.")
             return redirect(url_for("dashboard"))
 
     asset = liability = None
     evidence_rows = []
+    returned_note = None
+    history = []
     if decl:
         asset = Asset.query.filter_by(declaration_id=decl.declaration_id).first()
         liability = Liability.query.filter_by(declaration_id=decl.declaration_id).first()
         if asset:
             evidence_rows = (Evidence.query.filter_by(asset_id=asset.asset_id)
+                             .filter(Evidence.removed_at.is_(None))
                              .order_by(Evidence.evidence_id).all())
+        if decl.status == "returned":
+            last_return = latest_review(decl.declaration_id, "return")
+            returned_note = last_return.comment if last_return else None
+        history = version_history(decl.declaration_id)
     return render_template("new_declaration.html", decl=decl, asset=asset, liability=liability,
-                           counties=COUNTIES, evidence_rows=evidence_rows)
+                           counties=COUNTIES, evidence_rows=evidence_rows,
+                           returned_note=returned_note, history=history)
 
 
 @app.route("/")
 def home():
     return render_template("home.html")
-
-
-@app.route("/dbtest")
-def dbtest():
-    return f"Connected. Users in database: {User.query.count()}"
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -920,6 +1534,18 @@ def mfa_verify():
     return render_template("mfa_verify.html", name=user.full_name)
 
 
+def declaration_totals(user_id):
+    asset_totals = dict(db.session.query(Asset.declaration_id, func.sum(Asset.self_declared_value))
+                        .join(Declaration, Asset.declaration_id == Declaration.declaration_id)
+                        .filter(Declaration.user_id == user_id)
+                        .group_by(Asset.declaration_id).all())
+    liability_totals = dict(db.session.query(Liability.declaration_id, func.sum(Liability.amount))
+                            .join(Declaration, Liability.declaration_id == Declaration.declaration_id)
+                            .filter(Declaration.user_id == user_id)
+                            .group_by(Liability.declaration_id).all())
+    return asset_totals, liability_totals
+
+
 @app.route("/dashboard")
 def dashboard():
     if "user_id" not in session:
@@ -931,21 +1557,50 @@ def dashboard():
                     .order_by(Declaration.declaration_id.desc()).all())
     counts = {status: 0 for status in DECLARATION_STATUSES}
     for declaration in declarations:
-        counts[declaration.status] = counts.get(declaration.status, 0) + 1
-    asset_totals = dict(db.session.query(Asset.declaration_id, func.sum(Asset.self_declared_value))
-                        .join(Declaration, Asset.declaration_id == Declaration.declaration_id)
-                        .filter(Declaration.user_id == user_id)
-                        .group_by(Asset.declaration_id).all())
-    liability_totals = dict(db.session.query(Liability.declaration_id, func.sum(Liability.amount))
-                            .join(Declaration, Liability.declaration_id == Declaration.declaration_id)
-                            .filter(Declaration.user_id == user_id)
-                            .group_by(Liability.declaration_id).all())
+        status = official_status(declaration.status)
+        counts[status] = counts.get(status, 0) + 1
+    asset_totals, liability_totals = declaration_totals(user_id)
     assets_total = sum((value or 0) for value in asset_totals.values())
     liabilities_total = sum((value or 0) for value in liability_totals.values())
-    return render_template("dashboard.html", declarations=declarations, counts=counts,
-                           asset_totals=asset_totals, liability_totals=liability_totals,
-                           assets_total=assets_total, liabilities_total=liabilities_total,
-                           net_total=assets_total - liabilities_total)
+    return render_template("dashboard.html", counts=counts, assets_total=assets_total,
+                           liabilities_total=liabilities_total,
+                           net_total=assets_total - liabilities_total,
+                           returned_notes=returned_declarations(user_id),
+                           statuses=DECLARATION_STATUSES)
+
+
+@app.route("/dashboard/declarations/data")
+def dashboard_declarations_data():
+    if "user_id" not in session:
+        return jsonify({"error": "sign in required"}), 401
+    if session.get("role") == "admin":
+        abort(403)
+    user_id = session["user_id"]
+    asset_totals, liability_totals = declaration_totals(user_id)
+    notes = returned_declarations(user_id)
+    orderable = {
+        "0": Declaration.declaration_id,
+        "1": Declaration.filing_period,
+        "2": Declaration.status,
+        "5": Declaration.date_submitted,
+    }
+    searchable = [Declaration.status, Declaration.filing_period,
+                  cast(Declaration.declaration_id, String)]
+
+    def serialize(row):
+        return {
+            "declaration_id": row.declaration_id,
+            "period": row.filing_period,
+            "status": official_status(row.status),
+            "version": row.current_version_no or 1,
+            "review_comment": notes.get(row.declaration_id, ""),
+            "assets": f"{asset_totals.get(row.declaration_id) or 0:,.2f}",
+            "liabilities": f"{liability_totals.get(row.declaration_id) or 0:,.2f}",
+            "submitted": row.date_submitted.strftime("%d %b %Y") if row.date_submitted else "",
+        }
+
+    return data_tables_page(Declaration, orderable, searchable, serialize,
+                            base_query=Declaration.query.filter_by(user_id=user_id))
 
 
 @app.route("/declaration/new", methods=["GET", "POST"])
@@ -960,8 +1615,7 @@ def edit_declaration(declaration_id):
     if "user_id" not in session:
         return redirect(url_for("login"))
     decl = db.get_or_404(Declaration, declaration_id)
-    # only the owner can open it, and only while it is still a draft
-    if decl.user_id != session["user_id"] or decl.status != "draft":
+    if decl.user_id != session["user_id"] or decl.status not in EDITABLE_STATUSES:
         abort(403)
     return declaration_form(decl)
 
@@ -1016,10 +1670,11 @@ def data_tables_orders(orderable):
     return orders
 
 
-def data_tables_page(model, orderable, searchable, serializer):
+def data_tables_page(model, orderable, searchable, serializer, base_query=None):
     draw, start, length, search = data_tables_params()
-    total = model.query.count()
-    query = model.query
+    base = base_query if base_query is not None else model.query
+    total = base.count()
+    query = base
     if search:
         query = query.filter(or_(*[field.ilike(f"%{search}%") for field in searchable]))
     filtered = query.count()
@@ -1048,7 +1703,8 @@ def evidence_error(decl):
     if decl is not None:
         asset = (Asset.query.filter_by(declaration_id=decl.declaration_id)
                  .order_by(Asset.asset_id).first())
-    if asset and Evidence.query.filter_by(asset_id=asset.asset_id).first():
+    if asset and (Evidence.query.filter_by(asset_id=asset.asset_id)
+                  .filter(Evidence.removed_at.is_(None)).first()):
         return None
     return f"Attach the {EVIDENCE_LABELS[asset_type]} for this {asset_type} asset before submitting."
 
@@ -1153,7 +1809,7 @@ def upload_evidence(declaration_id, asset_id):
     if "user_id" not in session:
         return redirect(url_for("login"))
     decl = db.get_or_404(Declaration, declaration_id)
-    if decl.user_id != session["user_id"] or decl.status != "draft":
+    if decl.user_id != session["user_id"] or decl.status not in EDITABLE_STATUSES:
         abort(403)
     asset = db.get_or_404(Asset, asset_id)
     if asset.declaration_id != declaration_id:
@@ -1194,15 +1850,44 @@ def delete_evidence(evidence_id):
         return redirect(url_for("login"))
     evidence = db.get_or_404(Evidence, evidence_id)
     decl = evidence_declaration(evidence)
-    if not decl or decl.user_id != session["user_id"] or decl.status != "draft":
+    if not decl or decl.user_id != session["user_id"] or decl.status not in EDITABLE_STATUSES:
         abort(403)
-    path = evidence_file(evidence)
-    db.session.delete(evidence)
+    if evidence.removed_at is not None:
+        flash("That file has already been removed.")
+        return redirect(url_for("edit_declaration", declaration_id=decl.declaration_id))
+    evidence.removed_at = datetime.now()
+    evidence.removed_by = session["user_id"]
     db.session.commit()
-    if os.path.isfile(path):
-        os.remove(path)
-    flash("Evidence removed.")
+    flash("Evidence removed. It stays visible in the earlier versions of this declaration.")
     return redirect(url_for("edit_declaration", declaration_id=decl.declaration_id))
+
+
+def declaration_flags():
+    rows = (db.session.query(Asset.declaration_id, Valuation.flag_tier,
+                             Valuation.gap_percentage)
+            .join(Valuation, Valuation.asset_id == Asset.asset_id)
+            .join(Declaration, Declaration.declaration_id == Asset.declaration_id)
+            .filter(Declaration.status == "submitted")
+            .filter(Valuation.status == "active")
+            .all())
+    flags = {}
+    for declaration_id, tier, gap in rows:
+        current = flags.get(declaration_id)
+        if current is None or FLAG_ORDER.get(tier, 3) < FLAG_ORDER.get(current["tier"], 3):
+            flags[declaration_id] = {"tier": tier, "gap": gap}
+    return flags
+
+
+def flag_rank_expression():
+    rank = (db.session.query(func.min(case(
+                (Valuation.flag_tier == "high_priority", 0),
+                (Valuation.flag_tier == "moderate", 1),
+                else_=2)))
+            .join(Asset, Valuation.asset_id == Asset.asset_id)
+            .filter(Asset.declaration_id == Declaration.declaration_id)
+            .filter(Valuation.status == "active")
+            .scalar_subquery())
+    return func.coalesce(rank, 3)
 
 
 @app.route("/admin/review")
@@ -1211,27 +1896,62 @@ def review_queue():
         return redirect(url_for("login"))
     if session.get("role") != "admin":
         abort(403)
-    rows = (db.session.query(Declaration, User)
-            .join(User, Declaration.user_id == User.user_id)
-            .filter(Declaration.status == "submitted")
-            .all())
-    items = []
-    for d, u in rows:
-        ensure_valuations(d.declaration_id)
-        flags = [v.flag_tier for v in Valuation.query
-                 .join(Asset, Valuation.asset_id == Asset.asset_id)
-                 .filter(Asset.declaration_id == d.declaration_id).all()]
-        flag = min(flags, key=lambda f: FLAG_ORDER[f]) if flags else "none"
-        waiting = (datetime.now() - d.date_submitted).days if d.date_submitted else 0
-        items.append((d, u, flag, waiting))
+    submitted = Declaration.query.filter_by(status="submitted").all()
+    for declaration in submitted:
+        ensure_valuations(declaration.declaration_id)
     db.session.commit()
-    items.sort(key=lambda i: (FLAG_ORDER.get(i[2], 3), -i[3]))
+    flags = declaration_flags().values()
     counts = {status: Declaration.query.filter_by(status=status).count()
               for status in DECLARATION_STATUSES}
-    return render_template("review_queue.html", rows=items, counts=counts,
+    return render_template("review_queue.html", counts=counts,
                            officials=User.query.filter_by(role="official").count(),
-                           high=sum(1 for item in items if item[2] == "high_priority"),
-                           moderate=sum(1 for item in items if item[2] == "moderate"))
+                           high=sum(1 for flag in flags if flag["tier"] == "high_priority"),
+                           moderate=sum(1 for flag in flags if flag["tier"] == "moderate"))
+
+
+@app.route("/admin/review/data")
+def review_queue_data():
+    if "user_id" not in session:
+        return jsonify({"error": "sign in required"}), 401
+    if session.get("role") != "admin":
+        abort(403)
+    flags = declaration_flags()
+    orderable = {
+        "0": flag_rank_expression(),
+        "1": User.full_name,
+        "2": Declaration.declaration_id,
+        "3": Declaration.filing_period,
+        "4": Declaration.annual_income,
+        "5": Declaration.date_submitted,
+    }
+    searchable = [User.full_name, User.department, User.county,
+                  Declaration.filing_period, cast(Declaration.declaration_id, String)]
+
+    def serialize(row):
+        declaration, official = row
+        waiting = (datetime.now() - declaration.date_submitted).days if declaration.date_submitted else 0
+        version = declaration.current_version_no or 1
+        flag = flags.get(declaration.declaration_id) or {}
+        gap = flag.get("gap")
+        return {
+            "declaration_id": declaration.declaration_id,
+            "official": official.full_name,
+            "department": official.department or "",
+            "county": official.county or "",
+            "period": declaration.filing_period,
+            "income": f"{declaration.annual_income or 0:,.2f}",
+            "submitted": declaration.date_submitted.strftime("%d %b %Y") if declaration.date_submitted else "",
+            "waiting": waiting,
+            "version": version,
+            "resubmitted": version > 1,
+            "gap": f"{float(gap):+.2f}" if gap is not None else "",
+            "flag": flag.get("tier", "none"),
+        }
+
+    base = (db.session.query(Declaration, User)
+            .join(User, Declaration.user_id == User.user_id)
+            .filter(Declaration.status == "submitted"))
+    return data_tables_page(Declaration, orderable, searchable, serialize, base_query=base)
 
 
 @app.route("/admin/review/<int:declaration_id>", methods=["GET", "POST"])
@@ -1247,22 +1967,48 @@ def review_declaration(declaration_id):
     ensure_valuations(declaration_id)
     db.session.commit()
     assets = Asset.query.filter_by(declaration_id=declaration_id).all()
-    asset_rows = [(a, Valuation.query.filter_by(asset_id=a.asset_id).first(),
-                   Evidence.query.filter_by(asset_id=a.asset_id).order_by(Evidence.evidence_id).all())
-                  for a in assets]
+    asset_rows = []
+    for asset in assets:
+        valuation = active_valuation(asset.asset_id)
+        asset_rows.append({
+            "asset": asset,
+            "valuation": valuation,
+            "title": asset_title(asset),
+            "summary": asset_summary(asset),
+            "documents": (Evidence.query.filter_by(asset_id=asset.asset_id)
+                          .filter(Evidence.removed_at.is_(None))
+                          .order_by(Evidence.evidence_id).all()),
+            "justification": justification_lines(asset, valuation),
+        })
     liabilities = Liability.query.filter_by(declaration_id=declaration_id).all()
+    previous = latest_review(declaration_id)
 
     if request.method == "POST":
-        action = request.form.get("action")
-        comment = request.form.get("comment", "").strip()
-        new_status = {"approve": "approved", "reject": "rejected",
-                      "escalate": "escalated"}.get(action)
-        if new_status is None:
+        action = (request.form.get("action") or "").strip()
+        comment = " ".join((request.form.get("comment") or "").split())
+        decision = DECISIONS.get(action)
+        if decision is None:
             abort(400)
-        if action == "reject" and not comment:
-            flash("Please write a comment explaining the rejection.")
+        new_status, label = decision
+        if action in COMMENT_REQUIRED_ACTIONS:
+            if not comment:
+                flash(f"Please write a comment before you {label.lower()}.")
+                return redirect(request.url)
+            if len(comment) < COMMENT_MIN_LENGTH:
+                flash(f"The comment must be at least {COMMENT_MIN_LENGTH} characters.")
+                return redirect(request.url)
+        if len(comment) > COMMENT_MAX_LENGTH:
+            flash(f"The comment must be {COMMENT_MAX_LENGTH} characters or fewer.")
             return redirect(request.url)
-        decl.status = new_status
+
+        changed = (db.session.query(Declaration)
+                   .filter(Declaration.declaration_id == declaration_id,
+                           Declaration.status == "submitted")
+                   .update({Declaration.status: new_status}, synchronize_session=False))
+        if changed != 1:
+            db.session.rollback()
+            flash("This declaration has already been decided. Reload the queue.")
+            return redirect(url_for("review_queue"))
         db.session.add(ReviewLog(
             declaration_id=declaration_id,
             admin_id=session["user_id"],
@@ -1271,13 +2017,138 @@ def review_declaration(declaration_id):
             date_actioned=datetime.now(),
         ))
         db.session.commit()
-        flash(f"Declaration {declaration_id} {new_status}.")
+        sent = decision_email(decl, official, action, new_status, comment)
+        if sent:
+            flash(f"Declaration {declaration_id} {label.lower()} and the official was notified.")
+        else:
+            flash(f"Declaration {declaration_id} {label.lower()}. "
+                  "The notification email could not be sent.")
         return redirect(url_for("review_queue"))
 
     return render_template("review_declaration.html", decl=decl, official=official,
-                           asset_rows=asset_rows, liabilities=liabilities)
-    
-    
+                           asset_rows=asset_rows, liabilities=liabilities,
+                           previous=previous, decisions=DECISIONS,
+                           comment_required=COMMENT_REQUIRED_ACTIONS,
+                           comment_min=COMMENT_MIN_LENGTH,
+                           comment_max=COMMENT_MAX_LENGTH,
+                           history=version_history(declaration_id))
+
+
+@app.context_processor
+def inject_verification_count():
+    if session.get("role") != "admin":
+        return {}
+    return {"verification_pending": Declaration.query.filter_by(
+        status="under_verification").count()}
+
+
+@app.route("/admin/verification")
+def verification_queue():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+    if session.get("role") != "admin":
+        abort(403)
+    pending = Declaration.query.filter_by(status="under_verification").count()
+    return render_template("verification_queue.html", pending=pending)
+
+
+@app.route("/admin/verification/data")
+def verification_queue_data():
+    if "user_id" not in session:
+        return jsonify({"error": "sign in required"}), 401
+    if session.get("role") != "admin":
+        abort(403)
+    flags = declaration_flags()
+    referrals = referral_details()
+    referred_on = (db.session.query(func.max(ReviewLog.date_actioned))
+                   .filter(ReviewLog.declaration_id == Declaration.declaration_id,
+                           ReviewLog.action == "refer")
+                   .scalar_subquery())
+    orderable = {
+        "0": User.full_name,
+        "1": Declaration.declaration_id,
+        "2": Declaration.filing_period,
+        "3": referred_on,
+        "4": flag_rank_expression(),
+    }
+    searchable = [User.full_name, User.department, User.county,
+                  Declaration.filing_period, cast(Declaration.declaration_id, String)]
+
+    def serialize(row):
+        declaration, official = row
+        referral = referrals.get(declaration.declaration_id) or {}
+        flag = flags.get(declaration.declaration_id) or {}
+        return {
+            "declaration_id": declaration.declaration_id,
+            "official": official.full_name,
+            "department": official.department or "",
+            "county": official.county or "",
+            "period": declaration.filing_period,
+            "referred": (referral["date"].strftime("%d %b %Y")
+                         if referral.get("date") else ""),
+            "comment": referral.get("comment") or "",
+            "flag": flag.get("tier", "none"),
+        }
+
+    base = (db.session.query(Declaration, User)
+            .join(User, Declaration.user_id == User.user_id)
+            .filter(Declaration.status == "under_verification"))
+    return data_tables_page(Declaration, orderable, searchable, serialize, base_query=base)
+
+
+@app.route("/admin/verification/<int:declaration_id>", methods=["GET", "POST"])
+def verification_outcome(declaration_id):
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+    if session.get("role") != "admin":
+        abort(403)
+    decl = db.get_or_404(Declaration, declaration_id)
+    if decl.status != "under_verification":
+        abort(403)
+    official = db.session.get(User, decl.user_id)
+    referral = referral_details().get(declaration_id) or {}
+
+    if request.method == "POST":
+        outcome = (request.form.get("outcome") or "").strip()
+        note = " ".join((request.form.get("note") or "").split())
+        result = VERIFICATION_OUTCOMES.get(outcome)
+        if result is None:
+            abort(400)
+        if not note:
+            flash("Please write a note describing what you found.")
+            return redirect(request.url)
+        if len(note) < COMMENT_MIN_LENGTH:
+            flash(f"The note must be at least {COMMENT_MIN_LENGTH} characters.")
+            return redirect(request.url)
+        if len(note) > COMMENT_MAX_LENGTH:
+            flash(f"The note must be {COMMENT_MAX_LENGTH} characters or fewer.")
+            return redirect(request.url)
+
+        changed = (db.session.query(Declaration)
+                   .filter(Declaration.declaration_id == declaration_id,
+                           Declaration.status == "under_verification")
+                   .update({Declaration.status: result["status"]},
+                           synchronize_session=False))
+        if changed != 1:
+            db.session.rollback()
+            flash("This declaration has already been decided. Reload the list.")
+            return redirect(url_for("verification_queue"))
+        db.session.add(ReviewLog(
+            declaration_id=declaration_id,
+            admin_id=session["user_id"],
+            action=result["action"],
+            comment=note,
+            date_actioned=datetime.now(),
+        ))
+        db.session.commit()
+        flash(f"Declaration {declaration_id} recorded as {result['status']}.")
+        return redirect(url_for("verification_queue"))
+
+    return render_template("verification_declaration.html", decl=decl, official=official,
+                           referral=referral, outcomes=VERIFICATION_OUTCOMES,
+                           note_min=COMMENT_MIN_LENGTH, note_max=COMMENT_MAX_LENGTH)
+
+
 @app.route("/admin/officials", methods=["GET", "POST"])
 def upload_officials():
     if "user_id" not in session:
@@ -1326,8 +2197,40 @@ def upload_officials():
         flash(f"{added} officials registered, {skipped} skipped (duplicate or invalid).")
         return redirect(request.url)
 
-    officials = User.query.filter_by(role="official").all()
-    return render_template("upload_officials.html", officials=officials)
+    return render_template("upload_officials.html")
+
+
+@app.route("/admin/officials/data")
+def officials_data():
+    if "user_id" not in session:
+        return jsonify({"error": "sign in required"}), 401
+    if session.get("role") != "admin":
+        abort(403)
+    orderable = {
+        "0": User.full_name,
+        "1": User.email,
+        "2": User.department,
+        "3": User.position_title,
+        "4": User.county,
+        "5": User.account_status,
+    }
+    searchable = [User.full_name, User.email, User.department, User.position_title,
+                  User.county, User.account_status, cast(User.user_id, String)]
+
+    def serialize(row):
+        return {
+            "user_id": row.user_id,
+            "name": row.full_name,
+            "email": row.email,
+            "department": row.department or "",
+            "position": row.position_title or "",
+            "county": row.county or "",
+            "status": row.account_status,
+            "mfa": "on" if row.mfa_enabled else "off",
+        }
+
+    return data_tables_page(User, orderable, searchable, serialize,
+                            base_query=User.query.filter_by(role="official"))
 
 
 @app.route("/admin/officials/add", methods=["POST"])
@@ -1597,6 +2500,270 @@ def parse_benchmark_date(raw):
         except ValueError:
             continue
     return None
+
+
+LAND_UNIT_OPTIONS = ("per acre", "per hectare")
+
+
+def normalise_county(value):
+    text = " ".join((value or "").split())
+    if not text:
+        return None
+    key = text.lower().replace("-", " ").replace("\u2019", "'")
+    for county in COUNTIES:
+        if county.lower().replace("-", " ") == key:
+            return county
+    return None
+
+
+def land_benchmark_error(form):
+    if (form.get("county") or "").strip() not in COUNTIES:
+        return "Choose a valid county."
+    land_use = (form.get("land_use") or "").strip().lower()
+    if land_use and land_use not in LAND_USES:
+        return "Choose a valid land use, or leave it blank for a county-wide rate."
+    if (form.get("unit") or "").strip().lower() not in LAND_UNIT_OPTIONS:
+        return "Choose the rate unit."
+    source = (form.get("source") or "").strip()
+    if not source:
+        return "Enter where the rate comes from."
+    if len(source) > 255:
+        return "The source is too long."
+    if parse_benchmark_date(form.get("effective_date")) is None:
+        return "Enter a valid effective date."
+    low_raw = (form.get("low_value") or "").replace(",", "").strip()
+    if not low_raw:
+        return "Enter the rate."
+    high_raw = (form.get("high_value") or "").replace(",", "").strip()
+    try:
+        low = Decimal(low_raw)
+        high = Decimal(high_raw) if high_raw else low
+    except InvalidOperation:
+        return "The rate must be a number."
+    if not (low.is_finite() and high.is_finite()):
+        return "The rate must be a number."
+    if low <= 0 or high <= 0:
+        return "The rate must be greater than zero."
+    if low > high:
+        return "The low rate cannot be above the high rate."
+    if high > Decimal("999999999999.99"):
+        return "That rate is too large."
+    if len((form.get("notes") or "").strip()) > 500:
+        return "The note is too long."
+    return None
+
+
+def save_land_rate(county, land_use, unit, low, high, source, effective_date, notes, created_by):
+    duplicate = (LandBenchmark.query
+                 .filter(func.lower(LandBenchmark.county) == county.lower())
+                 .filter(func.coalesce(func.lower(LandBenchmark.land_use), "") == (land_use or ""))
+                 .filter(func.lower(LandBenchmark.unit) == unit)
+                 .filter(LandBenchmark.effective_date == effective_date)
+                 .first())
+    if duplicate:
+        return "That rate is already on file for this county and date.", None, 0
+
+    benchmark = LandBenchmark(
+        county=county,
+        land_use=land_use,
+        unit=unit,
+        low_value=low,
+        high_value=high,
+        source=source,
+        effective_date=effective_date,
+        notes=notes,
+        status="active",
+        created_by=created_by,
+        date_created=datetime.now(),
+    )
+    db.session.add(benchmark)
+    db.session.flush()
+    retired = 0
+    for previous in (LandBenchmark.query
+                     .filter(func.lower(LandBenchmark.county) == county.lower())
+                     .filter(func.coalesce(func.lower(LandBenchmark.land_use), "") == (land_use or ""))
+                     .filter(func.lower(LandBenchmark.unit) == unit)
+                     .filter(LandBenchmark.status == "active")
+                     .filter(LandBenchmark.benchmark_id != benchmark.benchmark_id)
+                     .all()):
+        previous.status = "retired"
+        previous.retired_at = datetime.now()
+        previous.replaced_by = benchmark.benchmark_id
+        retired += 1
+    return None, benchmark, retired
+
+
+def store_land_benchmark(form, created_by):
+    county = normalise_county(form.get("county"))
+    land_use = (form.get("land_use") or "").strip().lower() or None
+    unit = (form.get("unit") or "").strip().lower()
+    source = " ".join((form.get("source") or "").split())
+    notes = (form.get("notes") or "").strip()[:500] or None
+    effective = parse_benchmark_date(form.get("effective_date"))
+    low = Decimal((form.get("low_value") or "").replace(",", "").strip())
+    high_raw = (form.get("high_value") or "").replace(",", "").strip()
+    high = Decimal(high_raw) if high_raw else low
+    error, benchmark, _ = save_land_rate(county, land_use, unit, low, high, source,
+                                         effective, notes, created_by)
+    db.session.commit()
+    return error, benchmark
+
+
+def land_csv_rows(text):
+    reader = csv.DictReader(io.StringIO(text), delimiter=csv_delimiter(text))
+    fields = {}
+    for name in reader.fieldnames or []:
+        key = " ".join((name or "").split()).lower()
+        if key in ("county", "land_use", "unit", "low_value", "high_value",
+                   "source", "effective_date"):
+            fields[key] = name
+    missing = [label for label, key in (("county", "county"), ("low_value", "low_value"),
+                                        ("source", "source"),
+                                        ("effective_date", "effective_date"))
+               if key not in fields]
+    if missing:
+        return None, [f"The first row must include these columns: {', '.join(missing)}."]
+    rows = []
+    errors = []
+    count = 0
+    for row in reader:
+        count += 1
+        if count > 5000:
+            errors.append("Only the first 5000 rows were read.")
+            break
+        county = normalise_county(row.get(fields["county"]))
+        if county is None:
+            errors.append(f"Row {count + 1}: {row.get(fields['county']) or 'blank'} is not a county.")
+            continue
+        land_use = (row.get(fields.get("land_use") or "") or "").strip().lower()
+        if land_use and land_use not in LAND_USES:
+            errors.append(f"Row {count + 1}: {land_use} is not a known land use.")
+            continue
+        unit = (row.get(fields.get("unit") or "") or "").strip().lower() or "per acre"
+        if unit not in LAND_UNIT_OPTIONS:
+            errors.append(f"Row {count + 1}: the unit must be per acre or per hectare.")
+            continue
+        low_raw = (row.get(fields["low_value"]) or "").replace(",", "").strip()
+        high_raw = (row.get(fields.get("high_value") or "") or "").replace(",", "").strip()
+        try:
+            low = Decimal(low_raw)
+            high = Decimal(high_raw) if high_raw else low
+        except InvalidOperation:
+            errors.append(f"Row {count + 1}: the rate must be a number.")
+            continue
+        if not (low.is_finite() and high.is_finite()) or low <= 0 or high <= 0 or low > high:
+            errors.append(f"Row {count + 1}: rates must be positive with low not above high.")
+            continue
+        effective = parse_benchmark_date(row.get(fields["effective_date"]))
+        if effective is None:
+            errors.append(f"Row {count + 1}: the effective date is not valid.")
+            continue
+        source = " ".join((row.get(fields["source"]) or "").split())
+        if not source:
+            errors.append(f"Row {count + 1}: a source is required.")
+            continue
+        rows.append({"county": county, "land_use": land_use or None, "unit": unit,
+                     "low": low, "high": high, "source": source[:255],
+                     "effective_date": effective})
+    return rows, errors
+
+
+@app.route("/admin/benchmarks/land", methods=["GET", "POST"])
+def land_benchmarks():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+    if session.get("role") != "admin":
+        abort(403)
+
+    errors = []
+    if request.method == "POST":
+        file = request.files.get("csv_file")
+        if file and file.filename:
+            if not file.filename.lower().endswith(".csv"):
+                flash("Please choose a .csv file.")
+            else:
+                try:
+                    text = file.stream.read().decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    flash("The file could not be read. Save it as plain text (UTF-8).")
+                else:
+                    rows, errors = land_csv_rows(text)
+                    if rows is None:
+                        flash(errors[0])
+                        errors = []
+                    elif not rows:
+                        flash("No usable rows were found in the file.")
+                    else:
+                        added = skipped = retired = wide = 0
+                        for row in rows:
+                            error, benchmark, replaced = save_land_rate(
+                                row["county"], row["land_use"], row["unit"], row["low"],
+                                row["high"], row["source"], row["effective_date"], None,
+                                session["user_id"])
+                            if error:
+                                skipped += 1
+                                continue
+                            added += 1
+                            retired += replaced
+                            if row["high"] >= row["low"] * 5:
+                                wide += 1
+                        db.session.commit()
+                        note = f"{added} land rates imported, {skipped} skipped, {retired} replaced."
+                        if wide:
+                            note += f" {wide} have a range over five times the low figure."
+                        flash(note)
+        else:
+            error = land_benchmark_error(request.form)
+            if error:
+                flash(error)
+            else:
+                error, benchmark = store_land_benchmark(request.form, session["user_id"])
+                if error:
+                    flash(error)
+                else:
+                    label = f"{benchmark.county} {benchmark.land_use}".strip()
+                    flash(f"Land rate recorded for {label}.")
+                    return redirect(url_for("land_benchmarks"))
+
+    covered = (db.session.query(func.count(func.distinct(LandBenchmark.county)))
+               .filter(LandBenchmark.status == "active").scalar())
+    return render_template("land_benchmarks.html", counties=COUNTIES, land_uses=LAND_USES,
+                           units=LAND_UNIT_OPTIONS, errors=errors, covered=covered or 0,
+                           total_counties=len(COUNTIES))
+
+
+@app.route("/admin/benchmarks/land/data")
+def land_benchmark_data():
+    if "user_id" not in session:
+        return jsonify({"error": "sign in required"}), 401
+    if session.get("role") != "admin":
+        abort(403)
+    orderable = {
+        "0": LandBenchmark.county,
+        "1": LandBenchmark.land_use,
+        "2": LandBenchmark.unit,
+        "3": LandBenchmark.low_value,
+        "4": LandBenchmark.high_value,
+        "5": LandBenchmark.source,
+        "6": LandBenchmark.effective_date,
+        "7": LandBenchmark.status,
+    }
+    searchable = [LandBenchmark.county, LandBenchmark.land_use, LandBenchmark.unit,
+                  LandBenchmark.source, LandBenchmark.status]
+
+    def serialize(row):
+        return {
+            "county": row.county or "",
+            "land_use": row.land_use or "county-wide",
+            "unit": row.unit,
+            "low": f"{row.low_value:,.2f}",
+            "high": f"{row.high_value:,.2f}",
+            "source": row.source,
+            "effective": row.effective_date.isoformat() if row.effective_date else "",
+            "status": row.status,
+        }
+
+    return data_tables_page(LandBenchmark, orderable, searchable, serialize)
 
 
 def shares_csv_rows(text):

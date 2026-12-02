@@ -1,9 +1,68 @@
 {% extends "base.html" %}
 
+{% block title %}ALTS Wealth Watch{% endblock %}
+
+{% block hero %}
+<section class="home-hero">
+  <div class="container">
+    <div class="home-hero-grid">
+      <div class="home-hero-copy">
+        <div class="hero-eyebrow">Confidential asset &amp; liability compliance</div>
+        <h1 class="home-hero-title">Secure, confidential wealth declarations for public officers.</h1>
+        <p class="home-hero-lead">
+          File your annual declaration and attach the supporting documents. Every entry is checked
+          against an official price list, and each figure shows where it came from. Reviewers see
+          declarations privately; nothing is published.
+        </p>
+        {% if session.get('user_id') %}
+          <div>
+            <a class="btn btn-primary btn-lg" href="{{ url_for('review_queue') if session.get('role') == 'admin' else url_for('dashboard') }}">
+              Go to my dashboard
+            </a>
+          </div>
+        {% else %}
+          <div>
+            <a class="btn btn-primary btn-lg" href="{{ url_for('login') }}">Sign in</a>
+          </div>
+        {% endif %}
+      </div>
+
+      <div class="home-hero-media">
+        <img src="{{ url_for('static', filename='images/homepage.jpg') }}"
+             alt="A model house, stacked coins, a percentage symbol and a calculator beside a chart"
+             onerror="this.closest('.home-hero-media').classList.add('home-hero-media-empty'); this.remove();">
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
 {% block content %}
-<div class="card p-4">
-  <h1>Wealth declarations, out in the open.</h1>
-  <p>Search the asset and liability declarations of public officials.</p>
-  <div><a href="#" class="btn btn-primary">Search declarations</a></div>
+<div class="row g-3 mb-3">
+  <div class="col-md-6">
+    <div class="role-card">
+      <h2>For public officers</h2>
+      <p>File your annual declaration, attach the title deed or logbook, and follow its progress from
+        draft to decision.</p>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="role-card">
+      <h2>For reviewers</h2>
+      <p>Work the queue, see how each figure compares with its official source, and record an
+        auditable decision.</p>
+    </div>
+  </div>
 </div>
+
+<div class="trust-strip mb-3">
+  <span class="trust-item"><span class="trust-dot trust-dot-blue"></span>Authenticator sign-in</span>
+  <span class="trust-item"><span class="trust-dot trust-dot-blue"></span>Full audit trail</span>
+  <span class="trust-item"><span class="trust-dot trust-dot-gold"></span>Declarations kept private</span>
+</div>
+
+<p class="home-note">
+  Need a setup link? Contact the commission administrator. &nbsp;|&nbsp;
+  Protected under the Public Officer Ethics Act and the Data Protection Act, 2019.
+</p>
 {% endblock %}

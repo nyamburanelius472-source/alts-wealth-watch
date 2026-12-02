@@ -17,6 +17,10 @@
           <span class="text-white me-3">{{ session['name'] }}</span>
           {% if session.get('role') == 'admin' %}
             <a href="{{ url_for('review_queue') }}" class="btn btn-sm btn-outline-light me-2">Review queue</a>
+            <a href="{{ url_for('verification_queue') }}" class="btn btn-sm btn-outline-light me-2">
+              Verification{% if verification_pending %}
+                <span class="badge bg-warning text-dark">{{ verification_pending }}</span>{% endif %}
+            </a>
             <a href="{{ url_for('upload_officials') }}" class="btn btn-sm btn-outline-light me-2">Register officials</a>
             <a href="{{ url_for('vehicle_benchmarks') }}" class="btn btn-sm btn-outline-light me-2">Benchmarks</a>
           {% else %}
@@ -24,9 +28,15 @@
           {% endif %}
           <a href="{{ url_for('logout') }}" class="btn btn-sm btn-outline-light">Log out</a>
         </div>
+      {% else %}
+        {% if request.endpoint != 'login' %}
+          <a href="{{ url_for('login') }}" class="btn btn-sm btn-outline-light">Sign in</a>
+        {% endif %}
       {% endif %}
     </div>
   </nav>
+
+  {% block hero %}{% endblock %}
 
   <div class="container mt-4">
     {% block content %}{% endblock %}

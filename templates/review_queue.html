@@ -2,6 +2,10 @@
 
 {% block title %}Review queue - ALTS Wealth Watch{% endblock %}
 
+{% block head %}
+<link href="https://cdn.datatables.net/v/bs5/dt-3.1.6/datatables.min.css" rel="stylesheet">
+{% endblock %}
+
 {% block content %}
 <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
   <div>
@@ -47,8 +51,8 @@
   </div>
   <div class="col-6 col-lg">
     <div class="card h-100 p-3">
-      <div class="stat-label">Approved</div>
-      <div class="stat-value">{{ counts.get('approved', 0) }}</div>
+      <div class="stat-label">Accepted</div>
+      <div class="stat-value">{{ counts.get('accepted', 0) }}</div>
     </div>
   </div>
 </div>
@@ -57,49 +61,93 @@
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h5 class="mb-0">Submitted declarations</h5>
     <span class="text-muted">
-      {{ counts.get('approved', 0) }} approved, {{ counts.get('rejected', 0) }} rejected,
-      {{ counts.get('escalated', 0) }} escalated so far
+      {{ counts.get('accepted', 0) }} accepted as complete,
+      {{ counts.get('returned', 0) }} returned for correction,
+      {{ counts.get('under_verification', 0) }} referred for verification
     </span>
   </div>
 
-  {% if rows %}
-    <div class="table-responsive">
-      <table class="table align-middle mb-0">
-        <thead>
-          <tr>
-            <th>Flag</th>
-            <th>Official</th>
-            <th>Declaration</th>
-            <th>Period</th>
-            <th class="text-end">Annual income (KES)</th>
-            <th>Submitted</th>
-            <th>Waiting</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for d, u, flag, waiting in rows %}
-            <tr>
-              <td><span class="badge-status badge-{{ flag }}">{{ flag|replace('_', ' ')|capitalize }}</span></td>
-              <td>
-                {{ u.full_name }}
-                <div class="stat-meta">{{ u.department or '' }}{% if u.department and u.county %} &middot; {% endif %}{{ u.county or '' }}</div>
-              </td>
-              <td>#{{ d.declaration_id }}</td>
-              <td>{{ d.filing_period }}</td>
-              <td class="text-end">{{ "{:,.2f}".format(d.annual_income or 0) }}</td>
-              <td>{{ d.date_submitted.strftime('%d %b %Y') if d.date_submitted else "Not yet" }}</td>
-              <td>{{ waiting }} day{{ '' if waiting == 1 else 's' }}</td>
-              <td class="text-end">
-                <a href="{{ url_for('review_declaration', declaration_id=d.declaration_id) }}" class="btn btn-sm btn-outline-primary">Review</a>
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  {% else %}
-    <p class="text-muted mb-0">Nothing is waiting. Every submitted declaration has been actioned.</p>
-  {% endif %}
+  <table id="review-queue" class="table table-sm table-striped align-middle" style="width:100%">
+    <thead>
+      <tr>
+        <th>Flag</th>
+        <th>Official</th>
+        <th>Declaration</th>
+        <th>Period</th>
+        <th class="text-end">Annual income (KES)</th>
+        <th>Submitted</th>
+        <th>Waiting</th>
+        <th class="text-end">Gap</th>
+        <th></th>
+      </tr>    </thead>
+  </table>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.datatables.net/v/bs5/dt-3.1.6/datatables.min.js"></script>
+<script>
+  var reviewUrl = "{{ url_for('review_declaration', declaration_id=0) }}";
+
+  function flagBadge(value) {
+    var labels = {
+      high_priority: 'High priority',
+      moderate: 'Moderate',
+      pass: 'Pass',
+      none: 'None'
+    };
+    if (!labels[value]) {
+      return '';
+    }
+    var cls = value === 'high_priority' ? 'high_priority' : (value === 'moderate' ? 'moderate' : (value === 'pass' ? 'pass' : 'none'));
+    return '<span class="badge-status badge-' + cls + '">' + labels[value] + '</span>';
+  }
+
+  new DataTable('#review-queue', {
+    serverSide: true,
+    processing: true,
+    ajax: { url: "{{ url_for('review_queue_data') }}", dataSrc: 'data' },
+    order: [[0, 'asc'], [5, 'asc']],
+    pageLength: 10,
+    lengthMenu: [10, 25, 50, 100],
+    columns: [
+      { data: 'flag', render: flagBadge },
+      { data: 'official', render: function (value, type, row) {
+          var detail = [row.department, row.county].filter(function (part) { return part; }).join(' · ');
+          return value + (detail ? '<div class="stat-meta">' + detail + '</div>' : '');
+        }
+      },
+      { data: 'declaration_id', render: function (value, type, row) {
+          var name = '#' + value;
+          if (row.resubmitted) {
+            name += '<div class="stat-meta">' +
+              '<span class="chip">Resubmitted v' + row.version + '</span></div>';
+          }
+          return name;
+        }
+      },
+      { data: 'period' },
+      { data: 'income', className: 'text-end' },
+      { data: 'submitted' },
+      { data: 'waiting', render: function (value) {
+          return value + ' day' + (value === 1 ? '' : 's');
+        }
+      },
+      { data: 'gap', className: 'text-end', render: function (value, type, row) {
+          if (!value) {
+            return '<span class="text-muted">–</span>';
+          }
+          var cls = row.flag === 'high_priority' ? 'text-danger' :
+            (row.flag === 'moderate' ? 'text-warning-emphasis' : '');
+          return '<span class="' + cls + '">' + value + '%</span>';
+        }
+      },
+      { data: null, orderable: false, className: 'text-end', render: function (row) {
+          return '<a class="btn btn-sm btn-outline-secondary" href="' +
+            reviewUrl.replace('/0', '/' + row.declaration_id) + '">Review</a>';
+        }
+      }
+    ]
+  });
+</script>
 {% endblock %}

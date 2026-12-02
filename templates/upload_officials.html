@@ -2,6 +2,10 @@
 
 {% block title %}Register officials - ALTS Wealth Watch{% endblock %}
 
+{% block head %}
+<link href="https://cdn.datatables.net/v/bs5/dt-3.1.6/datatables.min.css" rel="stylesheet">
+{% endblock %}
+
 {% block content %}
 <div class="card p-4">
   <h2>Register officials</h2>
@@ -43,42 +47,73 @@
     <button type="submit" class="btn btn-primary">Upload and register</button>
   </form>
 
-  <h5>Registered officials</h5>
-  <table class="table">
+  <h5 class="mb-3">Registered officials</h5>
+  <table id="officials" class="table table-sm table-striped align-middle" style="width:100%">
     <thead>
-      <tr><th>Name</th><th>Email</th><th>Department</th><th>Position</th><th>County</th><th>Status</th><th>Two-factor</th><th>Action</th></tr>
+      <tr>
+        <th>Name</th>
+        <th>Email</th>
+        <th>Department</th>
+        <th>Position</th>
+        <th>County</th>
+        <th>Status</th>
+        <th>Two-factor</th>
+        <th></th>
+      </tr>
     </thead>
-    <tbody>
-      {% for o in officials %}
-        <tr>
-          <td>{{ o.full_name }}</td>
-          <td>{{ o.email }}</td>
-          <td>{{ o.department or '' }}</td>
-          <td>{{ o.position_title or '' }}</td>
-          <td>{{ o.county or '' }}</td>
-          <td>{{ o.account_status }}</td>
-          <td>
-            {% if o.mfa_enabled %}
-              <span class="badge-status badge-pass">On</span>
-            {% else %}
-              <span class="badge-status badge-none">Not set</span>
-            {% endif %}
-          </td>
-          <td>
-            {% if o.account_status == 'invited' %}
-              <form method="post" action="{{ url_for('create_setup_link', user_id=o.user_id) }}" class="mb-1">
-                <button type="submit" class="btn btn-sm btn-outline-secondary">Send setup email</button>
-              </form>
-            {% endif %}
-            {% if o.mfa_enabled %}
-              <form method="post" action="{{ url_for('reset_mfa', user_id=o.user_id) }}">
-                <button type="submit" class="btn btn-sm btn-link">Reset two-factor</button>
-              </form>
-            {% endif %}
-          </td>
-        </tr>
-      {% endfor %}
-    </tbody>
   </table>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.datatables.net/v/bs5/dt-3.1.6/datatables.min.js"></script>
+<script>
+  var setupUrl = "{{ url_for('create_setup_link', user_id=0) }}";
+  var resetUrl = "{{ url_for('reset_mfa', user_id=0) }}";
+
+  new DataTable('#officials', {
+    serverSide: true,
+    processing: true,
+    ajax: { url: "{{ url_for('officials_data') }}", dataSrc: 'data' },
+    order: [[0, 'asc']],
+    pageLength: 25,
+    lengthMenu: [10, 25, 50, 100],
+    columns: [
+      { data: 'name' },
+      { data: 'email' },
+      { data: 'department' },
+      { data: 'position' },
+      { data: 'county' },
+      { data: 'status', render: function (value) {
+          var allowed = ['active', 'invited'];
+          if (allowed.indexOf(value) === -1) {
+            return '';
+          }
+          var cls = value === 'active' ? 'badge-pass' : 'badge-none';
+          return '<span class="badge-status ' + cls + '">' + value.charAt(0).toUpperCase() + value.slice(1) + '</span>';
+        }
+      },
+      { data: 'mfa', render: function (value) {
+          if (value === 'on') {
+            return '<span class="badge-status badge-pass">On</span>';
+          }
+          return '<span class="badge-status badge-none">Not set</span>';
+        }
+      },
+      { data: null, orderable: false, render: function (row) {
+          var html = '';
+          if (row.status === 'invited') {
+            html += '<form method="post" action="' + setupUrl.replace('/0/', '/' + row.user_id + '/') + '" class="mb-1">' +
+                    '<button type="submit" class="btn btn-sm btn-outline-secondary">Send setup email</button></form>';
+          }
+          if (row.mfa === 'on') {
+            html += '<form method="post" action="' + resetUrl.replace('/0/', '/' + row.user_id + '/') + '">' +
+                    '<button type="submit" class="btn btn-sm btn-link">Reset two-factor</button></form>';
+          }
+          return html;
+        }
+      }
+    ]
+  });
+</script>
 {% endblock %}

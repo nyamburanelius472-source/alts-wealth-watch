@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+
+{% block title %}Verification - ALTS Wealth Watch{% endblock %}
+
+{% block head %}
+<link href="https://cdn.datatables.net/v/bs5/dt-3.1.6/datatables.min.css" rel="stylesheet">
+{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+  <div>
+    <h2 class="mb-1">Referrals for verification</h2>
+    <p class="text-muted mb-0">Declarations a reviewer sent for further checking</p>
+  </div>
+  <div>
+    <a href="{{ url_for('review_queue') }}" class="btn btn-outline-secondary">Review queue</a>
+  </div>
+</div>
+
+{% with messages = get_flashed_messages() %}
+  {% if messages %}
+    <div class="alert alert-warning">{{ messages[0] }}</div>
+  {% endif %}
+{% endwith %}
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-3">
+    <div class="card h-100 p-3">
+      <div class="stat-label">Awaiting verification</div>
+      <div class="stat-value">{{ pending }}</div>
+    </div>
+  </div>
+</div>
+
+<div class="card p-4">
+  <h5 class="mb-3">Pending referrals</h5>
+  <table id="verification-queue" class="table table-sm table-striped align-middle" style="width:100%">
+    <thead>
+      <tr>
+        <th>Official</th>
+        <th>Declaration</th>
+        <th>Period</th>
+        <th>Referred</th>
+        <th>Referring comment</th>
+        <th>Flag</th>
+        <th></th>
+      </tr>
+    </thead>
+  </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.datatables.net/v/bs5/dt-3.1.6/datatables.min.js"></script>
+<script>
+  var outcomeUrl = "{{ url_for('verification_outcome', declaration_id=0) }}";
+
+  function flagBadge(value) {
+    var labels = {
+      high_priority: 'High priority',
+      moderate: 'Moderate',
+      pass: 'Pass',
+      none: 'None'
+    };
+    if (!labels[value]) {
+      return '';
+    }
+    var cls = value === 'high_priority' ? 'high_priority' : (value === 'moderate' ? 'moderate' : (value === 'pass' ? 'pass' : 'none'));
+    return '<span class="badge-status badge-' + cls + '">' + labels[value] + '</span>';
+  }
+
+  new DataTable('#verification-queue', {
+    serverSide: true,
+    processing: true,
+    ajax: { url: "{{ url_for('verification_queue_data') }}", dataSrc: 'data' },
+    order: [[3, 'asc']],
+    pageLength: 10,
+    lengthMenu: [10, 25, 50, 100],
+    columns: [
+      { data: 'official', render: function (value, type, row) {
+          var detail = [row.department, row.county].filter(function (part) { return part; }).join(' · ');
+          return value + (detail ? '<div class="stat-meta">' + detail + '</div>' : '');
+        }
+      },
+      { data: 'declaration_id', render: function (value) { return '#' + value; } },
+      { data: 'period' },
+      { data: 'referred' },
+      { data: 'comment', render: function (value) {
+          if (!value) {
+            return '<span class="text-muted">Not recorded</span>';
+          }
+          return '<span class="stat-meta">' + value + '</span>';
+        }
+      },
+      { data: 'flag', render: flagBadge },
+      { data: null, orderable: false, className: 'text-end', render: function (row) {
+          return '<a class="btn btn-sm btn-outline-secondary" href="' +
+            outcomeUrl.replace('/0/', '/' + row.declaration_id + '/') + '">Record outcome</a>';
+        }
+      }
+    ]
+  });
+</script>
+{% endblock %}

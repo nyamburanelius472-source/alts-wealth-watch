@@ -6,10 +6,14 @@
 <div class="card p-4">
   <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
     <div>
-      <h2 class="mb-1">{{ "Edit draft" if decl else "New declaration" }}</h2>
+      <h2 class="mb-1">
+        {% if decl and decl.status == 'returned' %}Edit and resubmit{% elif decl %}Edit draft{% else %}New declaration{% endif %}
+      </h2>
       <p class="text-muted mb-0">Filing period 2026</p>
     </div>
-    <span class="badge-status badge-none">{{ decl.status|capitalize if decl else "Draft" }}</span>
+    <span class="badge-status badge-{{ decl.status if decl else 'draft' }}">
+      {{ decl.status|replace('_', ' ')|capitalize if decl else "Draft" }}
+    </span>
   </div>
 
   {% with messages = get_flashed_messages() %}
@@ -17,6 +21,21 @@
       <div class="alert alert-warning mt-3 mb-0">{{ messages[0] }}</div>
     {% endif %}
   {% endwith %}
+
+  {% if returned_note %}
+    <div class="panel panel-accent-moderate mt-3">
+      <div class="kv-label mb-1">Returned for correction</div>
+      <p class="mb-2">{{ returned_note }}</p>
+      <p class="stat-meta mb-0">
+        Correct what the reviewer asked for, then submit again. Your earlier version is kept.
+      </p>
+    </div>
+  {% elif decl and decl.status == 'returned' %}
+    <div class="panel panel-accent-moderate mt-3">
+      <div class="kv-label mb-1">Returned for correction</div>
+      <p class="stat-meta mb-0">Correct what the reviewer asked for, then submit again. Your earlier version is kept.</p>
+    </div>
+  {% endif %}
 
   <form method="post" enctype="multipart/form-data" class="mt-4">
     <div class="border rounded-3 p-3 mb-3">
@@ -169,7 +188,9 @@
         <label class="form-check-label" for="confirm">I declare that the information given is true and complete.</label>
       </div>
       <button type="submit" name="action" value="draft" formnovalidate class="btn btn-outline-secondary">Save draft</button>
-      <button type="submit" name="action" value="submit" class="btn btn-primary">Submit declaration</button>
+      <button type="submit" name="action" value="submit" class="btn btn-primary">
+        {{ "Resubmit declaration" if decl and decl.status == 'returned' else "Submit declaration" }}
+      </button>
     </div>
   </form>
 
@@ -187,6 +208,30 @@
         </li>
       {% endfor %}
     </ul>
+  {% endif %}
+
+  {% if history %}
+    <hr>
+    <h5>Version history</h5>
+    <p class="stat-meta">Files you removed stay attached to the version they were submitted with.</p>
+    {% for version in history %}
+      <div class="panel mb-2">
+        <div class="kv-label mb-1">
+          Version {{ version.version_number }}
+          {% if version.date_created %} &middot; {{ version.date_created.strftime('%d %b %Y %H:%M') }}{% endif %}
+        </div>
+        {% if version.change_notes %}<div class="stat-meta mb-2">{{ version.change_notes }}</div>{% endif %}
+        {% for item in version.evidence %}
+          {% if item.evidence_id %}
+            <a class="chip" href="{{ url_for('view_evidence', evidence_id=item.evidence_id) }}" target="_blank">{{ item.original_name }}</a>
+          {% else %}
+            <span class="chip">{{ item.original_name }}</span>
+          {% endif %}
+        {% else %}
+          <span class="stat-meta">No files recorded.</span>
+        {% endfor %}
+      </div>
+    {% endfor %}
   {% endif %}
 </div>
 
